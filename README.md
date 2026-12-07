@@ -12,7 +12,7 @@ the golden tests in `tests/`.
 1. Fill out the form: names, manufacturer, product identifier, device type and size. Medium name, short name
    and product identifier are filled in for you, as on the web form.
 2. Check the panel and file previews on the right.
-3. Click **Generate Zip…** for the same zip as the web form, or **Generate Folder…** to write the project folder.
+3. Click **Generate Project…** to write the project folder, or **Save as Zip…** for the same zip as the web form.
 4. Build the plugin by following the README inside the generated project (`configure.py`, then `re.sh install`).
 
 ## Building

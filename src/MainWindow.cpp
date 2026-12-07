@@ -108,13 +108,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fErrors->setStyleSheet(QStringLiteral("color: #c0392b;"));
   form->addRow(fErrors);
 
-  fSaveZip = new QPushButton(QStringLiteral("Generate Zip…"));
-  fSaveZip->setDefault(true);
-  fSaveFolder = new QPushButton(QStringLiteral("Generate Folder…"));
+  // writing the project folder is the main action; a zip (like the web form) is the alternative
+  fSaveFolder = new QPushButton(QStringLiteral("Generate Project…"));
+  fSaveFolder->setDefault(true);
+  fSaveZip = new QPushButton(QStringLiteral("Save as Zip…"));
   auto buttons = new QHBoxLayout;
   buttons->addStretch();
-  buttons->addWidget(fSaveFolder);
   buttons->addWidget(fSaveZip);
+  buttons->addWidget(fSaveFolder);
   form->addRow(buttons);
 
   // preview
