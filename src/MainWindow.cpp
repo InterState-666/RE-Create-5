@@ -32,7 +32,7 @@ QLabel *descLabel(const QString &text)
 {
   auto l = new QLabel(text);
   l->setWordWrap(true);
-  l->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 11px;"));
+  l->setStyleSheet(QStringLiteral("color: palette(placeholder-text); font-size: 11px;"));
   return l;
 }
 
