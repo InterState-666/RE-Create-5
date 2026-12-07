@@ -20,13 +20,13 @@ the golden tests in `tests/`.
 Requirements: CMake 3.21+, Qt 6.4+ (Widgets), a C++17 compiler (Xcode command line tools on macOS).
 
 ```
-cmake -S . -B build -DCMAKE_PREFIX_PATH=~/Qt/6.8.0/macos
+cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
 cmake --build build -j
 (cd build && ctest --output-on-failure)
 open "build/RE Create.app"
 ```
 
-To make a universal `.dmg`: `scripts/package-macos.sh ~/Qt/6.8.0/macos`.
+To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt prefix as the first argument).
 
 ## Layout
 

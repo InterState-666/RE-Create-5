@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Builds RE Create in Release mode and packages it as a .dmg.
-# Usage: scripts/package-macos.sh [path/to/Qt/6.x/macos]
+# Usage: scripts/package-macos.sh [qt prefix]   (defaults to $(brew --prefix qt))
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 QT_PREFIX="${1:-${QT_PREFIX:-}}"
-CMAKE_ARGS=(-S . -B build-release -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64")
+# Homebrew Qt is built for the current architecture only; set ARCHS="arm64;x86_64" with a universal Qt
+ARCHS="${ARCHS:-$(uname -m)}"
+if [[ -z "$QT_PREFIX" ]] && command -v brew >/dev/null; then
+  QT_PREFIX="$(brew --prefix qt 2>/dev/null || true)"
+fi
+CMAKE_ARGS=(-S . -B build-release -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=$ARCHS")
 if [[ -n "$QT_PREFIX" ]]; then
   CMAKE_ARGS+=("-DCMAKE_PREFIX_PATH=$QT_PREFIX")
 fi
