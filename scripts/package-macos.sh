@@ -28,7 +28,22 @@ if [[ ! -x "$MACDEPLOYQT" ]]; then
   exit 1
 fi
 
-"$MACDEPLOYQT" "build-release/RE Create.app" -dmg
+APP="build-release/RE Create.app"
+"$MACDEPLOYQT" "$APP"
+
+# Homebrew Qt ships plugins for modules the app does not use (SVG icons, PDF images, virtual keyboard).
+# macdeployqt copies them without their frameworks, so drop them rather than ship broken plugins.
+rm -f "$APP/Contents/PlugIns/iconengines/libqsvgicon.dylib" \
+      "$APP/Contents/PlugIns/imageformats/libqpdf.dylib" \
+      "$APP/Contents/PlugIns/imageformats/libqsvg.dylib" \
+      "$APP/Contents/PlugIns/platforminputcontexts/libqtvirtualkeyboardplugin.dylib"
+find "$APP/Contents/PlugIns" -type d -empty -delete
+
+# ad-hoc signature so the bundle runs on Apple Silicon after the changes above
+codesign --force --deep --sign - "$APP"
+
 VERSION="$(grep -m1 -E '^project\(RECreate VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')"
-mv "build-release/RE Create.dmg" "build-release/RE-Create-${VERSION}.dmg"
-echo "Created build-release/RE-Create-${VERSION}.dmg"
+DMG="build-release/RE-Create-${VERSION}.dmg"
+rm -f "$DMG"
+hdiutil create -volname "RE Create" -srcfolder "$APP" -ov -format UDZO "$DMG"
+echo "Created $DMG"
