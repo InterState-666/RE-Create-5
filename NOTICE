@@ -1,0 +1,9 @@
+RE Create
+
+Templates under resources/plugin come from re-quickstart by pongasoft
+(https://codeberg.org/pongasoft/re-quickstart), licensed under the Apache License 2.0.
+The images under resources/plugin/images/BuiltIn are stock images from the Rack Extension SDK
+by Reason Studios, distributed under the Rack Extension SDK License
+(resources/plugin/skeletons/common/RE_License.txt).
+
+third_party/miniz is miniz by Rich Geldreich and contributors, MIT license (third_party/miniz/LICENSE).

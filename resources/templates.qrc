@@ -1,0 +1,27 @@
+<RCC>
+  <qresource prefix="/">
+    <file>plugin/images/BuiltIn/Cable_Attachment_Audio_01_1frames.png</file>
+    <file>plugin/images/BuiltIn/Placeholder.png</file>
+    <file>plugin/images/BuiltIn/Tape_Horizontal_1frames.png</file>
+    <file>plugin/skeletons/common/.gitignore</file>
+    <file>plugin/skeletons/common/CMakeLists.txt</file>
+    <file>plugin/skeletons/common/GUI2D/device_2D.lua</file>
+    <file>plugin/skeletons/common/GUI2D/gui_2D.cmake</file>
+    <file>plugin/skeletons/common/GUI2D/hdgui_2D.lua</file>
+    <file>plugin/skeletons/common/README.md</file>
+    <file>plugin/skeletons/common/RE_License.txt</file>
+    <file>plugin/skeletons/common/Resources/English/texts.lua</file>
+    <file>plugin/skeletons/common/cmake/options.cmake</file>
+    <file>plugin/skeletons/common/cmake/re-cmake.cmake</file>
+    <file>plugin/skeletons/common/configure.py</file>
+    <file>plugin/skeletons/common/info.lua</file>
+    <file>plugin/skeletons/common/motherboard_def.lua</file>
+    <file>plugin/skeletons/common/realtime_controller.lua</file>
+    <file>plugin/skeletons/common/src/cpp/Device.cpp</file>
+    <file>plugin/skeletons/common/src/cpp/Device.h</file>
+    <file>plugin/skeletons/common/src/cpp/JukeboxExports.cpp</file>
+    <file>plugin/skeletons/common/test/cpp/test-Device.cpp</file>
+    <file>plugin/skeletons/note_player/GUI2D/device_2D.lua</file>
+    <file>plugin/skeletons/note_player/GUI2D/hdgui_2D.lua</file>
+  </qresource>
+</RCC>

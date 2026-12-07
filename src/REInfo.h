@@ -1,0 +1,45 @@
+// Form data for a Rack Extension and the rules the re-quickstart 5.0.0 form applies to it.
+#pragma once
+
+#include <QString>
+#include <QStringList>
+
+namespace recreate {
+
+enum class DeviceType { instrument, creative_fx, studio_fx, helper, note_player };
+
+QString toString(DeviceType t);
+bool deviceTypeFromString(const QString &s, DeviceType &out);
+QString displayName(DeviceType t);
+QList<DeviceType> allDeviceTypes();
+
+struct REInfo
+{
+  QString longName;
+  QString manufacturer;
+  QString mediumName;
+  QString shortName;
+  QString productId;
+  QString version = QStringLiteral("1.0.0d1");
+  DeviceType type = DeviceType::studio_fx;
+  int sizeInU = 1;
+};
+
+namespace limits {
+constexpr int longName = 40;
+constexpr int mediumName = 20;
+constexpr int shortName = 10;
+constexpr int minU = 1;
+constexpr int maxU = 9;
+}
+
+// Auto-fill rules from the web form.
+QString mediumNameFromLong(const QString &longName);
+QString shortNameFromLong(const QString &longName);
+// Empty string when shortName is empty (the web form then leaves product_id alone).
+QString productIdFrom(const QString &manufacturer, const QString &shortName);
+
+// Validation. Returns one message per problem, empty when the info can be generated.
+QStringList validate(const REInfo &info);
+
+} // namespace recreate
