@@ -28,15 +28,22 @@ add_library(recreate_core STATIC
 target_include_directories(recreate_core PUBLIC src)
 target_link_libraries(recreate_core PUBLIC Qt6::Core Qt6::Gui PRIVATE miniz)
 
+# app icon (drawn by tools/make_icon.py)
+set(RECREATE_ICNS "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon/RECreate.icns")
+set_source_files_properties("${RECREATE_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+
 qt_add_executable(RECreate MACOSX_BUNDLE
   src/main.cpp
   src/MainWindow.h src/MainWindow.cpp
+  resources/icon.qrc
+  "${RECREATE_ICNS}"
 )
 target_link_libraries(RECreate PRIVATE recreate_core Qt6::Widgets)
 target_compile_definitions(RECreate PRIVATE RECREATE_VERSION="${PROJECT_VERSION}")
 set_target_properties(RECreate PROPERTIES
   OUTPUT_NAME "RE Create"
   MACOSX_BUNDLE_GUI_IDENTIFIER "com.recreate.RECreate"
+  MACOSX_BUNDLE_ICON_FILE "RECreate.icns"
   MACOSX_BUNDLE_BUNDLE_NAME "RE Create"
   MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"

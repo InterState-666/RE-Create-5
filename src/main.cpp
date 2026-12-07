@@ -6,6 +6,7 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QIcon>
 #include <QTimer>
 
 int main(int argc, char *argv[])
@@ -15,6 +16,7 @@ int main(int argc, char *argv[])
   QApplication::setOrganizationName(QStringLiteral("RE Create"));
   QApplication::setApplicationName(QStringLiteral("RE Create"));
   QApplication::setApplicationVersion(QStringLiteral(RECREATE_VERSION));
+  QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon/RECreate.png")));
 
   QCommandLineParser parser;
   parser.addHelpOption();

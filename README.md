@@ -39,6 +39,7 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | `resources/plugin/` | templates from re-quickstart 2.0.5 (see `resources/plugin/SOURCE.md`) |
 | `tests/fixtures/` | hashes of the files the live web form produced |
 | `tools/refgen.py` | Python reference port used to check the templates |
+| `tools/make_icon.py` | draws `resources/icon/RECreate.png` and `.icns` (needs Pillow) |
 
 ## Updating to a new re-quickstart release
 
