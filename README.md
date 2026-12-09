@@ -63,19 +63,21 @@ after changing the names, type or size.
 
 ## Panel editor
 
-The **Panels** tab is an editor: pick a panel (front, back, folded), drag images from the Media Library onto it
+The window is laid out around the editor: the panel in the middle, the Media Library on the left, the selected
+element and the device form on the right (all docks can be moved, closed from the View menu, and the layout is
+remembered). The **Panels** tab is an editor: pick a panel (front, back, folded), drag images from the Media Library onto it
 (or double-click them, or use **Add Element**), move elements with the mouse or the arrow keys (Shift: 10 grid
-steps), snap to a grid, select several with a rubber band, and edit the selected element on the right (name, type,
+steps), snap to a grid, select several with a rubber band, and edit the selected element in the Element panel (name, type,
 panel, position, image from the library or a file). Delete removes the selection, ⌘Z / ⇧⌘Z undo and redo every
 change, ⌘ + mouse wheel zooms. Elements with a problem are outlined in red and the problem is shown next to them.
 
 ## Media library
 
-The **Media Library** panel (View > Media Library, ⌘L) is RE Edit's media library: the same folder
+The **Media Library** panel (left side; View > Media Library, ⌘L) is RE Edit's media library: the same folder
 (`~/Library/Application Support/RE Edit/Media Library`) and index, so images imported in either app show up in
 both. **Import Folder…** copies the PNG images of a folder into it (sorted into categories, de-duplicated, frame
 counts read from the file names). Select an image to see its details, change its category or frame count, or
-remove it. Each image suggests the element it becomes (a 63-frame knob strip becomes a knob, and so on); drag it
+remove it. Thumbnails show each whole image fitted in its tile (the Size slider changes the tile size). Each image suggests the element it becomes (a 63-frame knob strip becomes a knob, and so on); drag it
 onto a panel, or double-click it.
 
 The library code is re-edit's `MediaLibrary.h/.cpp`, unchanged, in `third_party/re-edit` (see `SOURCE.md`).

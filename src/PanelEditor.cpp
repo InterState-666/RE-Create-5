@@ -251,13 +251,10 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   form->addRow(imageButtons);
   form->addRow(fElementErrors);
   form->addRow(fDelete);
-  fProps->setMinimumWidth(260);
+  fProps->setMinimumWidth(240);
 
-  auto split = new QSplitter;
-  split->addWidget(fView);
-  split->addWidget(fProps);
-  split->setStretchFactor(0, 4);
-  v->addWidget(split, 1);
+  // the properties pane is shown by the window (in a side dock), the panel takes all the room here
+  v->addWidget(fView, 1);
 
   auto hint = new QLabel(QStringLiteral("Drag images from the Media Library onto the panel, or use Add Element. Arrow keys "
                                         "move the selection (Shift: 10 steps), Delete removes it."));

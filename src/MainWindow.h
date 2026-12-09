@@ -90,6 +90,8 @@ private:
   QMap<QString, QString> fProjectHashes;  // files as last generated
   QListWidget *fFileList{};
   QDockWidget *fLibraryDock{};
+  QDockWidget *fDeviceDock{};
+  QDockWidget *fElementDock{};
   MediaLibraryWidget *fLibrary{};
   QPlainTextEdit *fFileView{};
 

@@ -74,7 +74,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   auto form = new QFormLayout(formWidget);
   form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
   form->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
-  formWidget->setMinimumWidth(480);
+  formWidget->setMinimumWidth(360);
 
   auto intro = new QLabel(QStringLiteral("Fill out the form to generate a blank Rack Extension that builds with re-cmake "
                                          "(RE SDK %1, Reason 14+).").arg(QLatin1String(kSdkVersion)));
@@ -153,22 +153,37 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   formScroll->setWidgetResizable(true);
   formScroll->setFrameShape(QFrame::NoFrame);
   formScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  formScroll->setMinimumWidth(formWidget->minimumWidth() + 24);
 
-  auto mainSplit = new QSplitter;
-  mainSplit->addWidget(formScroll);
-  mainSplit->addWidget(fPreviewTabs);
-  mainSplit->setStretchFactor(1, 2);
-  setCentralWidget(mainSplit);
-  resize(1300, 900);
+  // the panel editor is the main area; the media library docks on the left, the device form on the right
+  setCentralWidget(fPreviewTabs);
+  setDockNestingEnabled(true);
+  resize(1680, 1000);
+
+  // right: the selected element above the device form
+  fElementDock = new QDockWidget(QStringLiteral("Element"), this);
+  fElementDock->setObjectName(QStringLiteral("Element"));
+  fElementDock->setWidget(fEditor->propertiesWidget());
+  addDockWidget(Qt::RightDockWidgetArea, fElementDock);
+  fDeviceDock = new QDockWidget(QStringLiteral("Device"), this);
+  fDeviceDock->setObjectName(QStringLiteral("Device"));
+  fDeviceDock->setWidget(formScroll);
+  addDockWidget(Qt::RightDockWidgetArea, fDeviceDock);
+  splitDockWidget(fElementDock, fDeviceDock, Qt::Vertical);
 
   // media library shared with RE Edit (drag images onto the panels)
   fLibrary = new MediaLibraryWidget;
   fLibraryDock = new QDockWidget(QStringLiteral("Media Library"), this);
   fLibraryDock->setObjectName(QStringLiteral("MediaLibrary"));
   fLibraryDock->setWidget(fLibrary);
-  addDockWidget(Qt::BottomDockWidgetArea, fLibraryDock);
-  QTimer::singleShot(0, this, [this] { resizeDocks({fLibraryDock}, {300}, Qt::Vertical); });
+  addDockWidget(Qt::LeftDockWidgetArea, fLibraryDock);
+  resizeDocks({fLibraryDock, fDeviceDock}, {320, 360}, Qt::Horizontal);
+  resizeDocks({fElementDock, fDeviceDock}, {300, 700}, Qt::Vertical);
+  {
+    // the layout the user arranged last time
+    QSettings s;
+    restoreState(s.value(QStringLiteral("window/state")).toByteArray());
+    restoreGeometry(s.value(QStringLiteral("window/geometry")).toByteArray());
+  }
   auto fileMenu = menuBar()->addMenu(QStringLiteral("File"));
   fileMenu->addAction(QStringLiteral("New Project"), QKeySequence::New, this, &MainWindow::newProject);
   fileMenu->addAction(QStringLiteral("Open Project…"), QKeySequence::Open, this, &MainWindow::openProject);
@@ -189,6 +204,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   auto libraryAction = fLibraryDock->toggleViewAction();
   libraryAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+L")));
   viewMenu->addAction(libraryAction);
+  auto deviceAction = fDeviceDock->toggleViewAction();
+  deviceAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
+  viewMenu->addAction(deviceAction);
+  viewMenu->addAction(fElementDock->toggleViewAction());
 
   connect(fLongName, &QLineEdit::textEdited, this, &MainWindow::onLongNameEdited);
   connect(fManufacturer, &QLineEdit::textEdited, this, &MainWindow::onManufacturerEdited);
@@ -448,6 +467,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
     statusBar()->showMessage(QStringLiteral("Removing the Recon preview…"));
     fRecon->clear();
   }
+  QSettings s;
+  s.setValue(QStringLiteral("window/state"), saveState());
+  s.setValue(QStringLiteral("window/geometry"), saveGeometry());
   QMainWindow::closeEvent(event);
 }
 

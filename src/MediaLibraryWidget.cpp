@@ -1,6 +1,10 @@
 #include "MediaLibraryWidget.h"
 
 #include <QComboBox>
+#include <QGridLayout>
+#include <QPainter>
+#include <QSettings>
+#include <QSlider>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -79,10 +83,11 @@ public:
     setViewMode(QListView::IconMode);
     setResizeMode(QListView::Adjust);
     setMovement(QListView::Static);
-    setIconSize(QSize(media::kThumbnailSize, media::kThumbnailSize));
-    setGridSize(QSize(media::kThumbnailSize + 28, media::kThumbnailSize + 34));
-    setWordWrap(true);
+    setWordWrap(false);
+    setTextElideMode(Qt::ElideRight);
     setUniformItemSizes(true);
+    setSpacing(2);
+    setTileSize(kDefaultTile);
     setSelectionMode(QAbstractItemView::SingleSelection);
     setDragEnabled(true);
     setDragDropMode(QAbstractItemView::DragOnly);
@@ -102,6 +107,16 @@ protected:
     return MediaLibraryWidget::mimeData(fOwner->toImage(*item));
   }
 
+public:
+  static constexpr int kDefaultTile = 64;
+
+  // square tiles: the whole image fits in the icon, the name is elided below it
+  void setTileSize(int size)
+  {
+    setIconSize(QSize(size, size));
+    setGridSize(QSize(size + 24, size + fontMetrics().height() + 14));
+  }
+
 private:
   MediaLibraryWidget *fOwner;
 };
@@ -115,52 +130,69 @@ MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
   auto v = new QVBoxLayout(this);
   v->setContentsMargins(4, 4, 4, 4);
 
-  auto bar = new QHBoxLayout;
   fSearch = new QLineEdit;
   fSearch->setPlaceholderText(QStringLiteral("Search"));
   fSearch->setClearButtonEnabled(true);
+  v->addWidget(fSearch);
+  auto bar = new QHBoxLayout;
   fCategory = new QComboBox;
   fCategory->addItem(QStringLiteral("All categories"), -1);
   for(auto c: media::kAllCategories)
     fCategory->addItem(QString::fromLatin1(media::toString(c)), int(c));
-  fImport = new QPushButton(QStringLiteral("Import Folder…"));
+  fImport = new QPushButton(QStringLiteral("Import…"));
   fImport->setToolTip(QStringLiteral("Copies the PNG images of a folder into the library (the originals are not moved)"));
-  bar->addWidget(fSearch, 1);
-  bar->addWidget(fCategory);
+  bar->addWidget(fCategory, 1);
   bar->addWidget(fImport);
   v->addLayout(bar);
 
-  // details on the left (as in RE Edit), grid on the right
-  auto split = new QSplitter;
+  // thumbnails on top, details of the selected image below (fits a narrow side panel)
+  auto split = new QSplitter(Qt::Vertical);
+  fGrid = new LibraryGrid(this);
   auto details = new QWidget;
   auto dv = new QVBoxLayout(details);
-  dv->setContentsMargins(0, 0, 0, 0);
+  dv->setContentsMargins(0, 4, 0, 0);
+  auto top = new QHBoxLayout;
   fPreview = new QLabel;
   fPreview->setAlignment(Qt::AlignCenter);
-  fPreview->setMinimumSize(160, 160);
+  fPreview->setFixedSize(112, 112);
   fInfo = new QLabel;
   fInfo->setWordWrap(true);
+  fInfo->setAlignment(Qt::AlignTop | Qt::AlignLeft);
   fInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  top->addWidget(fPreview);
+  top->addWidget(fInfo, 1);
+  dv->addLayout(top);
   fCategoryButton = new QPushButton(QStringLiteral("Category"));
-  fFramesButton = new QPushButton(QStringLiteral("Number of Frames…"));
+  fFramesButton = new QPushButton(QStringLiteral("Frames…"));
   fRevealButton = new QPushButton(QStringLiteral("Show in Finder"));
-  fRemoveButton = new QPushButton(QStringLiteral("Remove from Library…"));
+  fRemoveButton = new QPushButton(QStringLiteral("Remove…"));
   auto categoryMenu = new QMenu(fCategoryButton);
   for(auto c: media::kAllCategories)
     categoryMenu->addAction(QString::fromLatin1(media::toString(c)), this, [this, c] { setCategory(c); });
   fCategoryButton->setMenu(categoryMenu);
-  dv->addWidget(fPreview);
-  dv->addWidget(fInfo);
-  dv->addWidget(fCategoryButton);
-  dv->addWidget(fFramesButton);
-  dv->addWidget(fRevealButton);
-  dv->addWidget(fRemoveButton);
-  dv->addStretch();
-  fGrid = new LibraryGrid(this);
-  split->addWidget(details);
+  auto buttons = new QGridLayout;
+  buttons->addWidget(fCategoryButton, 0, 0);
+  buttons->addWidget(fFramesButton, 0, 1);
+  buttons->addWidget(fRevealButton, 1, 0);
+  buttons->addWidget(fRemoveButton, 1, 1);
+  dv->addLayout(buttons);
   split->addWidget(fGrid);
-  split->setStretchFactor(1, 3);
+  split->addWidget(details);
+  split->setStretchFactor(0, 1);
+  split->setCollapsible(0, false);
+  split->setStretchFactor(1, 0);
+  split->setSizes({600, 170});
   v->addWidget(split, 1);
+
+  // thumbnail size
+  auto sizeRow = new QHBoxLayout;
+  auto sizeLabel = new QLabel(QStringLiteral("Size"));
+  fTileSize = new QSlider(Qt::Horizontal);
+  fTileSize->setRange(32, 128);
+  fTileSize->setValue(QSettings().value(QStringLiteral("library/tile"), LibraryGrid::kDefaultTile).toInt());
+  sizeRow->addWidget(sizeLabel);
+  sizeRow->addWidget(fTileSize, 1);
+  v->addLayout(sizeRow);
 
   fStatus = new QLabel;
   fStatus->setStyleSheet(QStringLiteral("color: palette(placeholder-text); font-size: 11px;"));
@@ -194,6 +226,13 @@ MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
   connect(fRevealButton, &QPushButton::clicked, this, &MediaLibraryWidget::revealSelected);
   connect(fRemoveButton, &QPushButton::clicked, this, &MediaLibraryWidget::removeSelected);
   connect(fTimer, &QTimer::timeout, this, &MediaLibraryWidget::pollTask);
+  connect(fTileSize, &QSlider::valueChanged, this, [this](int size) {
+    QSettings().setValue(QStringLiteral("library/tile"), size);
+    static_cast<LibraryGrid *>(fGrid)->setTileSize(size);
+    fVersion = -1;  // redraw the thumbnails at the new size
+    refreshItems();
+  });
+  static_cast<LibraryGrid *>(fGrid)->setTileSize(fTileSize->value());
 
   reload();
 }
@@ -254,10 +293,10 @@ LibraryImage MediaLibraryWidget::toImage(const media::Item &item) const
 
 QPixmap MediaLibraryWidget::thumbnail(const media::Item &item) const
 {
+  // first frame: from the thumbnail file when there is one, else from the image itself
   QImage img(qs(fLibrary->thumbnailsDir() / (item.thumbnailKey() + ".png")));
   if(img.isNull())
   {
-    // no thumbnail yet: first frame of the image itself
     img = QImage(qs(fLibrary->pathOf(item)));
     if(img.isNull())
       return {};
@@ -265,7 +304,26 @@ QPixmap MediaLibraryWidget::thumbnail(const media::Item &item) const
   }
   else if(item.fThumbnailFrames > 1)
     img = img.copy(0, 0, img.width(), img.height() / item.fThumbnailFrames);
-  return QPixmap::fromImage(img.scaled(media::kThumbnailSize, media::kThumbnailSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+  return fitted(img, fTileSize ? fTileSize->value() : LibraryGrid::kDefaultTile, devicePixelRatioF());
+}
+
+QPixmap MediaLibraryWidget::fitted(const QImage &image, int size, qreal dpr)
+{
+  // the whole image scaled into a square (never cropped, never enlarged), centered on a transparent tile
+  const int px = int(size * dpr);
+  QImage tile(px, px, QImage::Format_ARGB32_Premultiplied);
+  tile.fill(Qt::transparent);
+  if(!image.isNull())
+  {
+    QImage scaled = image;
+    if(image.width() > px || image.height() > px)
+      scaled = image.scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QPainter p(&tile);
+    p.drawImage((px - scaled.width()) / 2, (px - scaled.height()) / 2, scaled);
+  }
+  QPixmap pm = QPixmap::fromImage(tile);
+  pm.setDevicePixelRatio(dpr);
+  return pm;
 }
 
 void MediaLibraryWidget::refreshItems()
@@ -335,17 +393,17 @@ void MediaLibraryWidget::showDetails()
   if(!img.isNull())
   {
     img = img.copy(0, 0, img.width(), item->frameHeight());
-    fPreview->setPixmap(QPixmap::fromImage(img.scaled(200, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    fPreview->setPixmap(fitted(img, fPreview->width(), devicePixelRatioF()));
   }
-  fInfo->setText(QStringLiteral("<b>%1</b><br>Category: %2<br>Image: %3 x %4<br>Frame: %5 x %6<br>Frames: %7<br>Becomes: %8<br>"
-                                "<small>From: %9</small>")
+  fInfo->setText(QStringLiteral("<b>%1</b><br>%2<br>Image: %3 x %4<br>Frame: %5 x %6<br>Frames: %7<br>Becomes: %8")
                    .arg(qs(item->fFile).toHtmlEscaped(), QString::fromLatin1(media::toString(item->fCategory)))
                    .arg(item->fWidth)
                    .arg(item->fHeight)
                    .arg(item->frameWidth())
                    .arg(item->frameHeight())
                    .arg(item->fNumFrames)
-                   .arg(displayName(toImage(*item).type), qs(item->fOriginalPath).toHtmlEscaped()));
+                   .arg(displayName(toImage(*item).type)));
+  fInfo->setToolTip(QStringLiteral("From: %1").arg(qs(item->fOriginalPath)));
 }
 
 void MediaLibraryWidget::importFolder()
@@ -517,7 +575,7 @@ std::optional<LibraryImage> MediaLibraryWidget::pick(QWidget *parent, const QStr
 {
   QDialog dialog(parent);
   dialog.setWindowTitle(title);
-  dialog.resize(900, 560);
+  dialog.resize(560, 720);
   auto v = new QVBoxLayout(&dialog);
   auto lib = new MediaLibraryWidget(&dialog);
   if(filter)

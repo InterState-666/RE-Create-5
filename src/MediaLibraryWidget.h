@@ -17,6 +17,7 @@ class QListWidget;
 class QListWidgetItem;
 class QMimeData;
 class QProgressDialog;
+class QSlider;
 class QPushButton;
 class QTimer;
 
@@ -70,6 +71,7 @@ private:
   std::optional<re::edit::media::Item> selectedItem() const;
   LibraryImage toImage(const re::edit::media::Item &item) const;
   QPixmap thumbnail(const re::edit::media::Item &item) const;
+  static QPixmap fitted(const QImage &image, int size, qreal dpr);
 
   std::unique_ptr<re::edit::media::Library> fLibrary;
   int fVersion = -1;
@@ -86,6 +88,7 @@ private:
   QPushButton *fRevealButton{};
   QPushButton *fRemoveButton{};
   QLabel *fStatus{};
+  QSlider *fTileSize{};
   QTimer *fTimer{};
   QProgressDialog *fProgress{};
 

@@ -43,6 +43,9 @@ public:
   // Adds a library image (double-click in the library) in the middle of the visible panel
   void addLibraryImage(const struct LibraryImage &image);
 
+  // Properties of the selected element (the window docks it)
+  QWidget *propertiesWidget() const { return fProps; }
+
   int gridSize() const;
   // Point snapped to the grid (when snapping is on)
   QPoint snap(QPoint p) const;
