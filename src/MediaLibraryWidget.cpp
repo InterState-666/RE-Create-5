@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QSettings>
 #include <QSlider>
+#include <QStackedWidget>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -176,7 +177,26 @@ MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
   buttons->addWidget(fRevealButton, 1, 0);
   buttons->addWidget(fRemoveButton, 1, 1);
   dv->addLayout(buttons);
-  split->addWidget(fGrid);
+  // shown instead of the grid while the library is empty
+  fEmpty = new QWidget;
+  {
+    auto ev = new QVBoxLayout(fEmpty);
+    ev->addStretch();
+    auto label = new QLabel(QStringLiteral("<b>The media library is empty</b><br><br>Import a folder of PNG images "
+                                           "(knobs, buttons, faders, sockets, panels…), for example the RE2D stock "
+                                           "graphics. They are copied into the library shared with RE Edit."));
+    label->setWordWrap(true);
+    label->setAlignment(Qt::AlignCenter);
+    auto importButton = new QPushButton(QStringLiteral("Import Folder…"));
+    connect(importButton, &QPushButton::clicked, this, &MediaLibraryWidget::importFolder);
+    ev->addWidget(label);
+    ev->addWidget(importButton, 0, Qt::AlignHCenter);
+    ev->addStretch();
+  }
+  fPages = new QStackedWidget;
+  fPages->addWidget(fGrid);
+  fPages->addWidget(fEmpty);
+  split->addWidget(fPages);
   split->addWidget(details);
   split->setStretchFactor(0, 1);
   split->setCollapsible(0, false);
@@ -195,6 +215,7 @@ MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
   v->addLayout(sizeRow);
 
   fStatus = new QLabel;
+  fStatus->setWordWrap(true);  // long library paths must not widen the side panel
   fStatus->setStyleSheet(QStringLiteral("color: palette(placeholder-text); font-size: 11px;"));
   v->addWidget(fStatus);
 
@@ -347,6 +368,7 @@ void MediaLibraryWidget::refreshItems()
     if(qs(item.fHash) == current)
       fGrid->setCurrentItem(w);
   }
+  fPages->setCurrentWidget(fGrid->count() == 0 ? fEmpty : static_cast<QWidget *>(fGrid));
   applyFilter();
   showDetails();
 }

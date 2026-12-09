@@ -74,7 +74,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   auto form = new QFormLayout(formWidget);
   form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
   form->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
-  formWidget->setMinimumWidth(360);
 
   auto intro = new QLabel(QStringLiteral("Fill out the form to generate a blank Rack Extension that builds with re-cmake "
                                          "(RE SDK %1, Reason 14+).").arg(QLatin1String(kSdkVersion)));
@@ -93,11 +92,20 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fShortName = addTextField(form, QStringLiteral("Plugin Name (Short)"), limits::shortName,
                             QStringLiteral("Used to auto-name new instances, e.g. \"Synth 1\", \"Synth 2\"."),
                             &fShortCounter);
+  auto generateId = new QPushButton(QStringLiteral("Generate"));
+  generateId->setToolTip(QStringLiteral("com.<manufacturer>.<short name>"));
   fProductId = addTextField(form, QStringLiteral("Product identifier"), 0,
                             QStringLiteral("Unique, in reverse domain notation (e.g. se.propellerheads.SimpleInstrument). "
+                                           "Filled in from the manufacturer and short name until you type your own. "
                                            "Only letters, digits, dots and underscores. It cannot change once uploaded "
                                            "to the Reason Studios build server."),
-                            nullptr);
+                            nullptr, generateId);
+  connect(generateId, &QPushButton::clicked, this, [this] {
+    fProductIdEdited = false;
+    updateProductId();
+  });
+  // typed by hand: no longer follows the names
+  connect(fProductId, &QLineEdit::textEdited, this, [this](const QString &t) { fProductIdEdited = !t.isEmpty(); });
   fProductId->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z0-9._]*")), fProductId));
 
   fType = new QComboBox;
@@ -153,6 +161,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   formScroll->setWidgetResizable(true);
   formScroll->setFrameShape(QFrame::NoFrame);
   formScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  formScroll->setMinimumWidth(360);
 
   // the panel editor is the main area; the media library docks on the left, the device form on the right
   setCentralWidget(fPreviewTabs);
@@ -184,6 +193,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     restoreState(s.value(QStringLiteral("window/state")).toByteArray());
     restoreGeometry(s.value(QStringLiteral("window/geometry")).toByteArray());
   }
+  // the library always starts docked and visible (View > Media Library hides it)
+  fLibraryDock->setFloating(false);
+  fLibraryDock->show();
   auto fileMenu = menuBar()->addMenu(QStringLiteral("File"));
   fileMenu->addAction(QStringLiteral("New Project"), QKeySequence::New, this, &MainWindow::newProject);
   fileMenu->addAction(QStringLiteral("Open Project…"), QKeySequence::Open, this, &MainWindow::openProject);
@@ -211,6 +223,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
   connect(fLongName, &QLineEdit::textEdited, this, &MainWindow::onLongNameEdited);
   connect(fManufacturer, &QLineEdit::textEdited, this, &MainWindow::onManufacturerEdited);
+  connect(fShortName, &QLineEdit::textEdited, this, &MainWindow::updateProductId);
   for(auto e: {fLongName, fManufacturer, fMediumName, fShortName, fProductId})
     connect(e, &QLineEdit::textChanged, this, &MainWindow::refresh);
   connect(fType, &QComboBox::currentIndexChanged, this, &MainWindow::refresh);
@@ -238,7 +251,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 MainWindow::~MainWindow() = default;
 
 QLineEdit *MainWindow::addTextField(QFormLayout *form, const QString &label, int maxLength, const QString &desc,
-                                    QLabel **counter)
+                                    QLabel **counter, QWidget *extra)
 {
   auto edit = new QLineEdit;
   if(maxLength > 0)
@@ -255,6 +268,8 @@ QLineEdit *MainWindow::addTextField(QFormLayout *form, const QString &label, int
       c->setText(QStringLiteral("%1/%2").arg(t.size()).arg(maxLength));
     });
   }
+  if(extra)
+    row->addWidget(extra);
   form->addRow(label, withDesc(row, desc));
   return edit;
 }
@@ -263,11 +278,20 @@ void MainWindow::onLongNameEdited(const QString &text)
 {
   fMediumName->setText(mediumNameFromLong(text));
   fShortName->setText(shortNameFromLong(text));
+  updateProductId();
 }
 
-void MainWindow::onManufacturerEdited(const QString &text)
+void MainWindow::onManufacturerEdited(const QString &)
 {
-  const QString id = productIdFrom(text, fShortName->text());
+  updateProductId();
+}
+
+void MainWindow::updateProductId()
+{
+  // com.<manufacturer>.<short name>, as on the web form, kept up to date until the identifier is typed by hand
+  if(fProductIdEdited || fManufacturer->text().trimmed().isEmpty())
+    return;
+  const QString id = productIdFrom(fManufacturer->text(), fShortName->text());
   if(!id.isEmpty())
     fProductId->setText(id);
 }
@@ -479,6 +503,7 @@ void MainWindow::newProject()
   fProjectHashes.clear();
   fVersion = QStringLiteral("1.0.0d1");
   fElements.clear();
+  fProductIdEdited = false;
   fUndo->clear();
   for(auto e: {fLongName, fMediumName, fShortName, fProductId})
     e->clear();
@@ -514,6 +539,7 @@ bool MainWindow::openProjectFolder(const QString &folder)
   fMediumName->setText(p->info.mediumName);
   fShortName->setText(p->info.shortName);
   fProductId->setText(p->info.productId);
+  fProductIdEdited = true;  // an existing project keeps its identifier (Generate makes a new one)
   fType->setCurrentIndex(fType->findData(toString(p->info.type)));
   fSize->setCurrentIndex(fSize->findData(p->info.sizeInU));
   fVersion = p->info.version;

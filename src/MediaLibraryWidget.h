@@ -18,6 +18,7 @@ class QListWidgetItem;
 class QMimeData;
 class QProgressDialog;
 class QSlider;
+class QStackedWidget;
 class QPushButton;
 class QTimer;
 
@@ -89,6 +90,8 @@ private:
   QPushButton *fRemoveButton{};
   QLabel *fStatus{};
   QSlider *fTileSize{};
+  QStackedWidget *fPages{};
+  QWidget *fEmpty{};
   QTimer *fTimer{};
   QProgressDialog *fProgress{};
 

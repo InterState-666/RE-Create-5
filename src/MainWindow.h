@@ -49,7 +49,8 @@ private:
   void previewInRecon();
   void onElementsChanged(const QList<Element> &elements, const QString &description, int mergeId);
   QLineEdit *addTextField(QFormLayout *form, const QString &label, int maxLength, const QString &desc,
-                          QLabel **counter);
+                          QLabel **counter, QWidget *extra = nullptr);
+  void updateProductId();
   void onLongNameEdited(const QString &text);
   void onManufacturerEdited(const QString &text);
   void refresh();
@@ -83,6 +84,7 @@ private:
   PanelEditor *fEditor{};
   QUndoStack *fUndo{};
   QList<Element> fElements;
+  bool fProductIdEdited = false;
 
   // project being edited (empty: new project)
   QString fProjectFolder;
