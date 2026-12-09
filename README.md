@@ -82,6 +82,19 @@ middles or bottom edges, or spreads three or more evenly (Distribute Horizontall
 selected it aligns to the panel. While dragging an element, magenta guides appear when its edges or center line up
 with another element's edges or center, or with the middle of the panel, and it snaps to them.
 
+## Build sheet
+
+The **Build Sheet** tab lists the elements of each panel in one column (name, type, size and position, motherboard
+path) with a column next to it for your instructions: what each element should do. An **Overview** box above the
+table describes the device as a whole. Double-click an instruction cell to write in it (Return makes a new line),
+double-click an element to show it in the panel editor. Every edit can be undone.
+
+The build sheet is meant for whoever builds out the device, a developer or an AI tool. It is kept in
+`RECreate.json` and written as `BuildSheet.md` next to it each time the project is generated or updated (with the
+property path, C++ member and image of each element, and where things are in the project). **Copy as Markdown**
+puts it on the clipboard, File > **Export Build Sheet…** saves it as Markdown or CSV (opens in Numbers or Excel).
+It is not one of the generated files: the zip is the same with or without it.
+
 ## Media library
 
 The **Media Library** panel (right side; View > Media Library, ⌘L) is RE Edit's media library: the same folder
@@ -115,6 +128,7 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | `src/Generator.*` | token substitution, sockets, routing and panel images |
 | `src/ProjectWriter.*` | zip and folder output |
 | `src/ProjectFile.*` | `RECreate.json`, reopening and safe in-place updates |
+| `src/BuildSheet.*`, `src/BuildSheetWidget.*` | build sheet (Markdown, CSV) and its tab |
 | `src/MainWindow.*` | the window |
 | `src/ReconPreview.*` | temporary build for Recon |
 | `src/PanelEditor.*` | drag-and-drop panel editor |

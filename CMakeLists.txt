@@ -36,6 +36,7 @@ add_library(recreate_core STATIC
   src/Generator.h src/Generator.cpp
   src/ProjectWriter.h src/ProjectWriter.cpp
   src/ProjectFile.h src/ProjectFile.cpp
+  src/BuildSheet.h src/BuildSheet.cpp
   resources/templates.qrc
 )
 target_include_directories(recreate_core PUBLIC src)
@@ -50,6 +51,7 @@ qt_add_executable(RECreate MACOSX_BUNDLE
   src/MainWindow.h src/MainWindow.cpp
   src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp
   src/PanelEditor.h src/PanelEditor.cpp
+  src/BuildSheetWidget.h src/BuildSheetWidget.cpp
   src/ReconPreview.h src/ReconPreview.cpp
   resources/icon.qrc
   "${RECREATE_ICNS}"

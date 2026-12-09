@@ -20,6 +20,7 @@ class QUndoStack;
 
 namespace recreate {
 
+class BuildSheetWidget;
 class MediaLibraryWidget;
 class PanelEditor;
 class ReconPreview;
@@ -41,6 +42,9 @@ public:
   // Elements on the panels (setElements does not record an undo step)
   QList<Element> elements() const { return fElements; }
   void setElements(const QList<Element> &elements);
+  // Build sheet overview (setOverview does not record an undo step)
+  QString overview() const { return fOverview; }
+  void setOverview(const QString &overview);
 
 protected:
   void closeEvent(QCloseEvent *event) override;
@@ -57,6 +61,8 @@ private:
   void showFile(int row);
   void saveZip();
   void saveFolder();
+  void exportBuildSheet();
+  void onNotesEdited(const QString &element, const QString &notes);
   void newProject();
   void openProject();
   bool openProjectFolder(const QString &folder);
@@ -82,6 +88,8 @@ private:
 
   QTabWidget *fPreviewTabs{};
   PanelEditor *fEditor{};
+  BuildSheetWidget *fBuildSheet{};
+  QString fOverview;
   QUndoStack *fUndo{};
   QList<Element> fElements;
   bool fProductIdEdited = false;

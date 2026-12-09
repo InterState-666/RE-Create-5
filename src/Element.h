@@ -52,12 +52,13 @@ struct Element
   QString image;  // PNG file (file system or Qt resource path); empty for defaultImage(type)
   int width = 0;  // size of one frame on the panel; 0 x 0: the image's own size (otherwise a resized copy is written)
   int height = 0;
+  QString notes;  // build sheet: what the element does, for whoever implements it (not in the generated files)
 
   QString imagePath() const { return image.isEmpty() ? defaultImage(type) : image; }
   bool operator==(const Element &o) const
   {
     return type == o.type && name == o.name && panel == o.panel && x == o.x && y == o.y && image == o.image &&
-           width == o.width && height == o.height;
+           width == o.width && height == o.height && notes == o.notes;
   }
 };
 

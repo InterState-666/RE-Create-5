@@ -1,3 +1,4 @@
+#include "BuildSheet.h"
 #include "Generator.h"
 #include "ProjectFile.h"
 #include "ProjectWriter.h"
@@ -381,6 +382,44 @@ private slots:
     QCOMPARE(r.error, QString());
     QVERIFY2(r.written.isEmpty() || (r.written.size() == 0), qPrintable(r.written.join(u',')));
     QVERIFY(r.kept.isEmpty());
+  }
+
+  // Instructions and overview: kept in RECreate.json and the build sheet, never in the generated files
+  void buildSheet()
+  {
+    REInfo info = elementsInfo();
+    const auto plain = Generator(info).generateFiles();
+    info.overview = QStringLiteral("A gain stage.");
+    info.elements[0].notes = QStringLiteral("Gain from -inf to +6 dB.\nLog | taper, \"smooth\"");
+    Generator gen(info);
+    const auto files = gen.generateFiles();
+    QCOMPARE(files.size(), plain.size());
+    for(int i = 0; i < files.size(); i++)
+      QVERIFY2(files[i].content == plain[i].content, qPrintable(files[i].path));
+
+    const QString md = QString::fromUtf8(buildSheetMarkdown(info, &gen));
+    QVERIFY(md.contains(QStringLiteral("## Overview\n\nA gain stage.")));
+    QVERIFY(md.contains(QStringLiteral("## Front panel\n\n| Element | Instructions |")));
+    QVERIFY2(md.contains(QStringLiteral("| **%1**<br>").arg(info.elements[0].name)), qPrintable(md));
+    QVERIFY2(md.contains(QStringLiteral("Gain from -inf to +6 dB.<br>Log \\| taper, \"smooth\" |")), qPrintable(md));
+    QVERIFY(md.contains(QStringLiteral("/custom_properties/") + info.elements[0].name));
+    QVERIFY(md.contains(QStringLiteral("## Back panel")));
+
+    const QByteArray csvBytes = buildSheetCsv(info);
+    QVERIFY(csvBytes.startsWith("\xEF\xBB\xBF"));
+    const QString csv = QString::fromUtf8(csvBytes.mid(3));
+    QVERIFY(csv.startsWith(QStringLiteral("Panel,Element,Type,X,Y,Width,Height,Motherboard path,Instructions\r\n")));
+    QVERIFY2(csv.contains(QStringLiteral(",\"Gain from -inf to +6 dB.\nLog | taper, \"\"smooth\"\"\"\r\n")), qPrintable(csv));
+
+    // round trip
+    QTemporaryDir dir;
+    const QString root = dir.filePath(gen.rootName());
+    QCOMPARE(updateFolder(root, files, {}, projectFileContent(info, gen, files)).error, QString());
+    auto opened = openProject(root, nullptr);
+    QVERIFY(opened);
+    QCOMPARE(opened->info.overview, info.overview);
+    QCOMPARE(opened->info.elements[0].notes, info.elements[0].notes);
+    QVERIFY(opened->info.elements[1].notes.isEmpty());
   }
 
   // Changing the size updates the files that were not edited, and keeps the ones that were

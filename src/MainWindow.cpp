@@ -4,6 +4,9 @@
 #include "ProjectFile.h"
 #include "ReconPreview.h"
 #include "ProjectWriter.h"
+#include "BuildSheet.h"
+#include "BuildSheetWidget.h"
+#include <QUndoCommand>
 
 #include <QCloseEvent>
 #include <QComboBox>
@@ -67,6 +70,29 @@ QWidget *withDesc(QWidget *field, const QString &desc)
   h->addStretch();
   return withDesc(h, desc);
 }
+} // namespace
+
+namespace {
+// One edit of the build sheet overview (typing merges into one step)
+class OverviewCommand : public QUndoCommand
+{
+public:
+  OverviewCommand(MainWindow *w, QString before, QString after)
+    : QUndoCommand(QStringLiteral("Edit Overview")), fWindow(w), fBefore(std::move(before)), fAfter(std::move(after))
+  {}
+  void undo() override { fWindow->setOverview(fBefore); }
+  void redo() override { fWindow->setOverview(fAfter); }
+  int id() const override { return 2; }
+  bool mergeWith(const QUndoCommand *other) override
+  {
+    fAfter = static_cast<const OverviewCommand *>(other)->fAfter;
+    return true;
+  }
+
+private:
+  MainWindow *fWindow;
+  QString fBefore, fAfter;
+};
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
@@ -146,6 +172,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fUndo = new QUndoStack(this);
   fEditor = new PanelEditor;
   fPreviewTabs->addTab(fEditor, QStringLiteral("Panels"));
+  fBuildSheet = new BuildSheetWidget;
+  fPreviewTabs->addTab(fBuildSheet, QStringLiteral("Build Sheet"));
   {
     auto split = new QSplitter;
     fFileList = new QListWidget;
@@ -205,6 +233,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fileMenu->addSeparator();
   fileMenu->addAction(QStringLiteral("Generate / Update Project"), QKeySequence::Save, this, &MainWindow::saveFolder);
   fileMenu->addAction(QStringLiteral("Save as Zip…"), this, &MainWindow::saveZip);
+  fileMenu->addAction(QStringLiteral("Export Build Sheet…"), this, &MainWindow::exportBuildSheet);
   fileMenu->addSeparator();
   fileMenu->addAction(QStringLiteral("Preview in Recon…"), QKeySequence(QStringLiteral("Ctrl+R")), this, &MainWindow::previewInRecon);
 
@@ -238,6 +267,22 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     fEditor->addLibraryImage(image);
   });
   connect(fFileList, &QListWidget::currentRowChanged, this, &MainWindow::showFile);
+  connect(fBuildSheet, &BuildSheetWidget::notesEdited, this, &MainWindow::onNotesEdited, Qt::QueuedConnection);
+  connect(fBuildSheet, &BuildSheetWidget::overviewEdited, this, [this](const QString &text) {
+    if(text != fOverview)
+      fUndo->push(new OverviewCommand(this, fOverview, text));
+  });
+  connect(fBuildSheet, &BuildSheetWidget::elementActivated, this, [this](const QString &name) {
+    for(const auto &e: fElements)
+      if(e.name == name)
+      {
+        fEditor->setCurrentPanel(e.panel);
+        fEditor->selectElement(name);
+        fPreviewTabs->setCurrentWidget(fEditor);
+        fElementDock->show();
+      }
+  });
+  connect(fBuildSheet, &BuildSheetWidget::exportRequested, this, &MainWindow::exportBuildSheet);
   connect(fSaveZip, &QPushButton::clicked, this, &MainWindow::saveZip);
   connect(fSaveFolder, &QPushButton::clicked, this, &MainWindow::saveFolder);
   connect(fPreview, &QPushButton::clicked, this, &MainWindow::previewInRecon);
@@ -311,6 +356,7 @@ REInfo MainWindow::currentInfo() const
   info.sizeInU = fSize->currentData().toInt();
   info.version = fVersion;
   info.elements = fElements;
+  info.overview = fOverview;
   return info;
 }
 
@@ -327,6 +373,7 @@ void MainWindow::refresh()
 
   // the panels work even with an incomplete form
   fEditor->setProject(fGenerator.get(), fElements, fGenerator->elementErrors());
+  fBuildSheet->setProject(info, fGenerator.get());
 
   const QString currentFile = fFileList->currentItem() ? fFileList->currentItem()->text() : QStringLiteral("info.lua");
   fFiles = errors.isEmpty() ? fGenerator->generateFiles() : QList<GeneratedFile>{};
@@ -369,6 +416,47 @@ private:
   int fMergeId;
 };
 } // namespace
+
+void MainWindow::setOverview(const QString &overview)
+{
+  fOverview = overview;
+  fBuildSheet->setProject(currentInfo(), fGenerator.get());
+}
+
+void MainWindow::onNotesEdited(const QString &element, const QString &notes)
+{
+  QList<Element> elements = fElements;
+  for(auto &e: elements)
+    if(e.name == element)
+      e.notes = notes;
+  onElementsChanged(elements, QStringLiteral("Edit Instructions"), -1);
+}
+
+void MainWindow::exportBuildSheet()
+{
+  QSettings s;
+  const QString dir = fProjectFolder.isEmpty()
+                        ? s.value(QStringLiteral("lastDir"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString()
+                        : fProjectFolder;
+  const QString base = fShortName->text().isEmpty() ? QStringLiteral("BuildSheet") : fShortName->text() + QStringLiteral(" Build Sheet");
+  QString filter;
+  const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Export Build Sheet"), QDir(dir).filePath(base + QStringLiteral(".md")),
+                                                    QStringLiteral("Markdown (*.md);;CSV spreadsheet (*.csv)"), &filter);
+  if(path.isEmpty())
+    return;
+  const bool csv = path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive) || filter.startsWith(QStringLiteral("CSV"));
+  QString target = path;
+  if(csv && !target.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive))
+    target = QFileInfo(target).dir().filePath(QFileInfo(target).completeBaseName() + QStringLiteral(".csv"));
+  QFile f(target);
+  if(!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+     f.write(csv ? buildSheetCsv(currentInfo()) : buildSheetMarkdown(currentInfo(), fGenerator.get())) < 0)
+  {
+    QMessageBox::critical(this, QStringLiteral("RE Create"), QStringLiteral("Cannot write %1: %2").arg(target, f.errorString()));
+    return;
+  }
+  statusBar()->showMessage(QStringLiteral("Exported %1").arg(target), 8000);
+}
 
 void MainWindow::setElements(const QList<Element> &elements)
 {
@@ -453,6 +541,17 @@ void MainWindow::saveFolder()
     QMessageBox::critical(this, QStringLiteral("RE Create"), result.error);
     return;
   }
+  // the build sheet next to RECreate.json (not one of the generated files)
+  {
+    const REInfo info = currentInfo();
+    if(!info.elements.isEmpty() || !info.overview.trimmed().isEmpty())
+    {
+      QFile sheet(QDir(root).filePath(QString::fromLatin1(kBuildSheetFileName)));
+      if(!sheet.open(QIODevice::WriteOnly | QIODevice::Truncate) || sheet.write(buildSheetMarkdown(info, fGenerator.get())) < 0)
+        QMessageBox::warning(this, QStringLiteral("RE Create"),
+                             QStringLiteral("Cannot write %1: %2").arg(sheet.fileName(), sheet.errorString()));
+    }
+  }
   saveSettings();
   // the saved project replaces the temporary Recon preview
   if(fRecon->hasPreview())
@@ -506,6 +605,7 @@ void MainWindow::newProject()
   fProjectHashes.clear();
   fVersion = QStringLiteral("1.0.0d1");
   fElements.clear();
+  fOverview.clear();
   fProductIdEdited = false;
   fUndo->clear();
   for(auto e: {fLongName, fMediumName, fShortName, fProductId})
@@ -547,6 +647,7 @@ bool MainWindow::openProjectFolder(const QString &folder)
   fSize->setCurrentIndex(fSize->findData(p->info.sizeInU));
   fVersion = p->info.version;
   fElements = p->info.elements;
+  fOverview = p->info.overview;
   fProjectFolder = QFileInfo(folder).absoluteFilePath();
   fProjectHashes = p->hashes;
   if(!p->hasProjectFile)

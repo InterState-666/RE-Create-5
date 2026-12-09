@@ -78,6 +78,8 @@ QByteArray projectFileContent(const REInfo &info, const Generator &generator, co
         o.insert(QStringLiteral("image"), QStringLiteral("GUI2D/%1.png").arg(key));
       o.insert(QStringLiteral("source"), e.image);
     }
+    if(!e.notes.isEmpty())
+      o.insert(QStringLiteral("notes"), e.notes);
     elements << o;
   }
   QJsonObject hashes;
@@ -89,6 +91,8 @@ QByteArray projectFileContent(const REInfo &info, const Generator &generator, co
                    {QStringLiteral("info"), toJson(info)},
                    {QStringLiteral("elements"), elements},
                    {QStringLiteral("files"), hashes}};
+  if(!info.overview.isEmpty())
+    root.insert(QStringLiteral("build_sheet"), QJsonObject{{QStringLiteral("overview"), info.overview}});
   return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }
 
@@ -119,6 +123,7 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
     deviceTypeFromString(info.value(QStringLiteral("device_type")).toString(), p.info.type);
     p.info.sizeInU = info.value(QStringLiteral("device_height_ru")).toInt(1);
 
+    p.info.overview = root.value(QStringLiteral("build_sheet")).toObject().value(QStringLiteral("overview")).toString();
     for(const auto &v: root.value(QStringLiteral("elements")).toArray())
     {
       const auto o = v.toObject();
@@ -134,6 +139,7 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
       e.y = o.value(QStringLiteral("y")).toInt();
       e.width = o.value(QStringLiteral("width")).toInt();
       e.height = o.value(QStringLiteral("height")).toInt();
+      e.notes = o.value(QStringLiteral("notes")).toString();
       // the copy in the project first, then the original
       const QString copy = o.value(QStringLiteral("image")).toString();
       const QString source = o.value(QStringLiteral("source")).toString();

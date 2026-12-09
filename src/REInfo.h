@@ -27,6 +27,7 @@ struct REInfo
   DeviceType type = DeviceType::studio_fx;
   int sizeInU = 1;
   QList<Element> elements;  // added to the panels (none: same project as the web form)
+  QString overview;         // build sheet: what the device does (RECreate.json and BuildSheet.md only)
 };
 
 namespace limits {
