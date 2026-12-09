@@ -22,6 +22,7 @@ namespace recreate {
 
 class MediaLibraryWidget;
 class PanelEditor;
+class ReconPreview;
 
 class MainWindow : public QMainWindow
 {
@@ -41,7 +42,11 @@ public:
   QList<Element> elements() const { return fElements; }
   void setElements(const QList<Element> &elements);
 
+protected:
+  void closeEvent(QCloseEvent *event) override;
+
 private:
+  void previewInRecon();
   void onElementsChanged(const QList<Element> &elements, const QString &description, int mergeId);
   QLineEdit *addTextField(QFormLayout *form, const QString &label, int maxLength, const QString &desc,
                           QLabel **counter);
@@ -71,6 +76,8 @@ private:
   QLabel *fErrors{};
   QPushButton *fSaveZip{};
   QPushButton *fSaveFolder{};
+  QPushButton *fPreview{};
+  ReconPreview *fRecon{};
 
   QTabWidget *fPreviewTabs{};
   PanelEditor *fEditor{};

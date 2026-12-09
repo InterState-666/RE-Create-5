@@ -2,8 +2,10 @@
 #include "MediaLibraryWidget.h"
 #include "PanelEditor.h"
 #include "ProjectFile.h"
+#include "ReconPreview.h"
 #include "ProjectWriter.h"
 
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QMenuBar>
@@ -119,7 +121,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fSaveFolder = new QPushButton(QStringLiteral("Generate Project…"));
   fSaveFolder->setDefault(true);
   fSaveZip = new QPushButton(QStringLiteral("Save as Zip…"));
+  fPreview = new QPushButton(QStringLiteral("Preview in Recon…"));
+  fPreview->setToolTip(QStringLiteral("Builds a temporary copy and opens it in Recon (removed when you save or quit)"));
   auto buttons = new QHBoxLayout;
+  buttons->addWidget(fPreview);
   buttons->addStretch();
   buttons->addWidget(fSaveZip);
   buttons->addWidget(fSaveFolder);
@@ -170,6 +175,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fileMenu->addSeparator();
   fileMenu->addAction(QStringLiteral("Generate / Update Project"), QKeySequence::Save, this, &MainWindow::saveFolder);
   fileMenu->addAction(QStringLiteral("Save as Zip…"), this, &MainWindow::saveZip);
+  fileMenu->addSeparator();
+  fileMenu->addAction(QStringLiteral("Preview in Recon…"), QKeySequence(QStringLiteral("Ctrl+R")), this, &MainWindow::previewInRecon);
 
   auto editMenu = menuBar()->addMenu(QStringLiteral("Edit"));
   auto undo = fUndo->createUndoAction(this, QStringLiteral("Undo"));
@@ -198,6 +205,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   connect(fFileList, &QListWidget::currentRowChanged, this, &MainWindow::showFile);
   connect(fSaveZip, &QPushButton::clicked, this, &MainWindow::saveZip);
   connect(fSaveFolder, &QPushButton::clicked, this, &MainWindow::saveFolder);
+  connect(fPreview, &QPushButton::clicked, this, &MainWindow::previewInRecon);
+
+  // Recon previews left by a previous run (crash) are removed
+  fRecon = new ReconPreview(this);
+  if(QDir(ReconPreview::previewRoot()).exists())
+    fRecon->clear();
 
   loadSettings();
   refresh();
@@ -263,6 +276,7 @@ void MainWindow::refresh()
   fErrors->setText(errors.join(u'\n'));
   fErrors->setVisible(!errors.isEmpty());
   fSaveZip->setEnabled(errors.isEmpty());
+  fPreview->setEnabled(errors.isEmpty());
   fSaveFolder->setEnabled(errors.isEmpty());
 
   // the panels work even with an incomplete form
@@ -394,6 +408,9 @@ void MainWindow::saveFolder()
     return;
   }
   saveSettings();
+  // the saved project replaces the temporary Recon preview
+  if(fRecon->hasPreview())
+    fRecon->clear();
   const bool created = fProjectFolder.isEmpty();
   fProjectFolder = root;
   for(const auto &f: fFiles)
@@ -414,6 +431,24 @@ void MainWindow::saveFolder()
   statusBar()->showMessage(created ? QStringLiteral("Created %1").arg(root)
                                    : QStringLiteral("Updated %1 (%2 file(s) changed)").arg(root).arg(result.written.size()),
                            8000);
+}
+
+void MainWindow::previewInRecon()
+{
+  if(fFiles.isEmpty())
+    return;
+  ReconPreviewDialog dialog(fRecon, fGenerator->rootName(), fFiles, this);
+  dialog.exec();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+  if(fRecon->hasPreview() || QDir(ReconPreview::previewRoot()).exists())
+  {
+    statusBar()->showMessage(QStringLiteral("Removing the Recon preview…"));
+    fRecon->clear();
+  }
+  QMainWindow::closeEvent(event);
 }
 
 void MainWindow::newProject()

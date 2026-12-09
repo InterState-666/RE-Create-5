@@ -48,6 +48,19 @@ so a project without elements is still byte-identical to the web form.
 
 `"RE Create" --elements-sample <dir>` writes a sample effect with one element of each type, to try a build.
 
+## Preview in Recon
+
+**Preview in Recon…** (⌘R) writes a temporary copy of the project (in the temporary folder, under
+`recreate-recon-preview`), runs `configure.py -p <RE SDK>` the first time, then `build/re.sh -Z install`, which
+builds the plugin and installs it where Recon loads development Rack Extensions, and opens Recon. The dialog shows
+the build log and remembers the SDK, Recon and Python paths (SDK default:
+`/Users/Shared/ReasonStudios/JukeboxSDK_5.0.0/SDK`, Recon: the newest `/Applications/*Recon*.app`).
+
+The temporary copy is removed, and its plugin uninstalled with `re.sh uninstall`, when the project is saved or
+RE Create quits (and at the next start if it crashed). It uses the project's product identifier, so until then it
+replaces your own development build of the same device in Recon. Recon loads `info.lua` at startup: restart it
+after changing the names, type or size.
+
 ## Panel editor
 
 The **Panels** tab is an editor: pick a panel (front, back, folded), drag images from the Media Library onto it
@@ -90,6 +103,7 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | `src/ProjectWriter.*` | zip and folder output |
 | `src/ProjectFile.*` | `RECreate.json`, reopening and safe in-place updates |
 | `src/MainWindow.*` | the window |
+| `src/ReconPreview.*` | temporary build for Recon |
 | `src/PanelEditor.*` | drag-and-drop panel editor |
 | `src/MediaLibraryWidget.*` | media library browser, import and picker |
 | `third_party/re-edit/` | re-edit's media library (unchanged) |
