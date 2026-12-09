@@ -345,7 +345,7 @@ QString Element::imagePath() const
   if(!hasGeneratedImage(type))
     return image.isEmpty() ? defaultImage(type) : image;
   // rendered once per look, into <temp>/recreate-generated/<hash>/<name>.png (the file name gives the image key)
-  QByteArray id = toString(type).toUtf8();
+  QByteArray id = QByteArrayLiteral("2:") + toString(type).toUtf8();  // bump when the drawing changes
   for(const auto &v: {name, text, color, font, QString::number(textSize), QString::number(width), QString::number(height)})
     id += '\0' + v.toUtf8();
   const QString hash = QString::fromLatin1(QCryptographicHash::hash(id, QCryptographicHash::Sha1).toHex().left(16));
