@@ -146,6 +146,7 @@ private:
   QFormLayout *fWidgetForm{};
   QLineEdit *fUiName{};
   QSpinBox *fSteps{};
+  QComboBox *fStepMode{};
   QLineEdit *fStepNames{};
   QComboBox *fUiType{};
   QDoubleSpinBox *fMin{}, *fMax{}, *fDefault{};

@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QAbstractSpinBox>
 #include <QTabWidget>
 #include <QDoubleSpinBox>
 #include <QGroupBox>
@@ -461,10 +462,17 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
 
   // Value: the property in motherboard_def.lua
   fValueForm = section(QStringLiteral("Value"), &fGroupValue);
+  fStepMode = new QComboBox;
+  fStepMode->addItem(QStringLiteral("Continuous"));
+  fStepMode->addItem(QStringLiteral("Stepped"));
   fSteps = new QSpinBox;
-  fSteps->setRange(0, 128);
-  fSteps->setSpecialValueText(QStringLiteral("Continuous"));
+  fSteps->setRange(2, 128);
+  fSteps->setSuffix(QStringLiteral(" steps"));
   fSteps->setKeyboardTracking(false);
+  auto stepsRow = new QHBoxLayout;
+  stepsRow->addWidget(fStepMode);
+  stepsRow->addWidget(fSteps);
+  stepsRow->addStretch(1);
   fUiType = new QComboBox;
   fUiType->addItem(QStringLiteral("Percent (0 – 100 %)"), QString());
   fUiType->addItem(QStringLiteral("Range with unit"), QStringLiteral("linear"));
@@ -473,7 +481,7 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   fDefault = new QDoubleSpinBox;
   for(auto d: {fMin, fMax, fDefault})
   {
-    d->setRange(-1e9, 1e9);  // not clamped: a value out of range is shown and reported
+    d->setRange(-1e6, 1e6);  // not clamped: a value out of range is shown and reported
     d->setDecimals(3);
     d->setKeyboardTracking(false);
   }
@@ -494,7 +502,8 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   fPersistence->addItem(QStringLiteral("Patch (default)"), QString());
   fPersistence->addItem(QStringLiteral("Song only"), QStringLiteral("song"));
   fPersistence->addItem(QStringLiteral("Not saved"), QStringLiteral("none"));
-  fValueForm->addRow(QStringLiteral("Steps"), tip(fSteps, QStringLiteral("Continuous, or a number of positions (2 to 128) with a name each")));
+  fStepMode->setToolTip(QStringLiteral("Continuous, or a number of positions (2 to 128) with a name each"));
+  fValueForm->addRow(QStringLiteral("Value"), stepsRow);
   fValueForm->addRow(QStringLiteral("Step names"), tip(fStepNames, QStringLiteral("One name per step, separated by commas")));
   fValueForm->addRow(QStringLiteral("Display"), tip(fUiType, QStringLiteral("How Reason shows the value")));
   fValueForm->addRow(QStringLiteral("Range"), range);
@@ -532,13 +541,15 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   for(auto sp: {fInset1, fInset2, fHandleSize})
   {
     sp->setRange(0, 4000);
-    sp->setSpecialValueText(QStringLiteral("auto"));
+    sp->setSuffix(QStringLiteral(" px"));
     sp->setKeyboardTracking(false);
   }
   auto handle = new QHBoxLayout;
-  handle->addWidget(tip(fInset1, QStringLiteral("Inset at the start")), 1);
-  handle->addWidget(tip(fInset2, QStringLiteral("Inset at the end")), 1);
-  handle->addWidget(tip(fHandleSize, QStringLiteral("Handle size")), 1);
+  handle->addWidget(new QLabel(QStringLiteral("Inset")));
+  handle->addWidget(tip(fInset1, QStringLiteral("Handle inset at the start (0: automatic)")), 1);
+  handle->addWidget(tip(fInset2, QStringLiteral("Handle inset at the end (0: automatic)")), 1);
+  handle->addWidget(new QLabel(QStringLiteral("Size")));
+  handle->addWidget(tip(fHandleSize, QStringLiteral("Handle size (0: automatic)")), 1);
   fBlend = new QComboBox;
   fBlend->addItem(QStringLiteral("Normal"), QString());
   fBlend->addItem(QStringLiteral("Luminance"), QStringLiteral("luminance"));
@@ -596,15 +607,40 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   fElementErrors->setTextFormat(Qt::RichText);
   fElementErrors->setWordWrap(true);
   left->addStretch(1);
-  fGroupElement->setFixedWidth(330);
-  fGroupProblems->setFixedWidth(330);
+  fGroupElement->setMinimumWidth(290);
+  fGroupProblems->setMinimumWidth(290);
+  fGroupProblems->setMaximumWidth(400);
+  // object names: for tests and accessibility
+  const std::pair<QWidget *, const char *> names[] = {
+    {fName, "name"}, {fUiName, "uiName"}, {fType, "type"}, {fElementPanel, "panel"}, {fX, "x"}, {fY, "y"},
+    {fW, "width"}, {fH, "height"}, {fLockAspect, "lockAspect"}, {fOriginalSize, "originalSize"},
+    {fStepMode, "stepMode"}, {fSteps, "steps"}, {fStepNames, "stepNames"}, {fUiType, "uiType"}, {fMin, "min"},
+    {fMax, "max"}, {fUnit, "unit"}, {fDecimals, "decimals"}, {fDefault, "default"}, {fDefaultOnOff, "defaultChoice"},
+    {fPersistence, "persistence"}, {fTooltipPos, "tooltipPosition"}, {fTooltipText, "tooltipText"},
+    {fRemoteBox, "remoteBox"}, {fAutomationRect, "automationRect"}, {fOrientation, "orientation"},
+    {fInverted, "inverted"}, {fInset1, "inset1"}, {fInset2, "inset2"}, {fHandleSize, "handleSize"}, {fBlend, "blend"},
+    {fText, "text"}, {fTextSize, "textSize"}, {fBold, "bold"}, {fTarget, "target"}, {fFont, "font"},
+    {fColor, "color"}, {fAddLabel, "addLabel"}, {fAddDisplay, "addDisplay"}, {fElementErrors, "problems"},
+    {fDelete, "remove"}};
+  for(const auto &[w, n]: names)
+    w->setObjectName(QString::fromLatin1(n));
+
+  // wide enough for their values with macOS fonts: nothing is clipped
+  for(auto c: content->findChildren<QComboBox *>())
+    c->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+  for(auto sp: content->findChildren<QAbstractSpinBox *>())
+    sp->setMinimumWidth(qMax(sp->minimumSizeHint().width(), 90));
+  for(auto le: content->findChildren<QLineEdit *>())
+    if(!qobject_cast<QAbstractSpinBox *>(le->parentWidget()))
+      le->setMinimumWidth(150);
 
   auto scroll = new QScrollArea;
   scroll->setWidget(content);
   scroll->setWidgetResizable(true);
   scroll->setFrameShape(QFrame::NoFrame);
   scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  // never cut off: scrolls sideways when the window is narrower than the fields
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
   auto propsLayout = new QVBoxLayout(fProps);
   propsLayout->setContentsMargins(0, 0, 0, 0);
   propsLayout->addWidget(scroll);
@@ -719,10 +755,17 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   };
   onSpin(fSteps, [](Element &e, int v) {
     e.steps = v;
-    if(v < 2)
-      e.stepNames.clear();
-    e.defaultValue.reset();
+    if(e.defaultValue && *e.defaultValue > v - 1)
+      e.defaultValue.reset();
   }, QStringLiteral("Change Steps"));
+  connect(fStepMode, &QComboBox::activated, this, [this](int mode) {
+    edit([mode](Element &e) {
+      e.steps = mode == 0 ? 0 : qMax(2, e.stepNames.size() >= 2 ? int(e.stepNames.size()) : 3);
+      if(mode == 0)
+        e.stepNames.clear();
+      e.defaultValue.reset();
+    }, QStringLiteral("Change Steps"));
+  });
   onSpin(fDecimals, [](Element &e, int v) { e.decimals = v; }, QStringLiteral("Change Decimals"));
   onSpin(fInset1, [](Element &e, int v) { e.inset1 = v; }, QStringLiteral("Change Handle"));
   onSpin(fInset2, [](Element &e, int v) { e.inset2 = v; }, QStringLiteral("Change Handle"));
@@ -748,11 +791,12 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
     e.defaultValue.reset();
   }, QStringLiteral("Change Display"));
   onCombo(fPersistence, [](Element &e, const QString &d, int) { e.persistence = d; }, QStringLiteral("Change Saved With"));
+  // buttons: off / on; stepped knobs and sliders: the step
   onCombo(fDefaultOnOff, [](Element &e, const QString &, int i) {
     if(i == 0)
       e.defaultValue.reset();
     else
-      e.defaultValue = 1;
+      e.defaultValue = i;
   }, QStringLiteral("Change Default"));
   onCombo(fTooltipPos, [](Element &e, const QString &d, int) { e.tooltipPosition = d; }, QStringLiteral("Change Tooltip"));
   onCombo(fOrientation, [](Element &e, const QString &d, int) { e.orientation = d; }, QStringLiteral("Change Orientation"));
@@ -1359,14 +1403,15 @@ void PanelEditor::updateSettings(const Element *e)
   fGroupProblems->setVisible(e != nullptr);
 
   // which rows apply to this element
-  fValueForm->setRowVisible(fSteps, number);
+  fValueForm->setRowVisible(0, number);  // continuous / stepped
+  fSteps->setVisible(stepped);
   fValueForm->setRowVisible(fStepNames, stepped);
   fValueForm->setRowVisible(fUiType, number && !stepped);
   fValueForm->setRowVisible(2 + 1, linear);  // range
   fValueForm->setRowVisible(fUnit, linear);
   fValueForm->setRowVisible(fDecimals, number && !stepped);
-  fValueForm->setRowVisible(fDefault, number);
-  fValueForm->setRowVisible(fDefaultOnOff, property && !number);
+  fValueForm->setRowVisible(fDefault, number && !stepped);
+  fValueForm->setRowVisible(fDefaultOnOff, (property && !number) || stepped);
   fWidgetForm->setRowVisible(fTooltipPos, property);
   fWidgetForm->setRowVisible(fTooltipText, property);
   fWidgetForm->setRowVisible(2, property);  // remote / automation
@@ -1376,7 +1421,7 @@ void PanelEditor::updateSettings(const Element *e)
   fWidgetForm->setRowVisible(fBlend, decoration);
 
   // every field back to normal, then the problems marked
-  const QList<QWidget *> fields{fName, fUiName, fSteps, fStepNames, fUiType, fMin, fMax, fUnit, fDecimals, fDefault,
+  const QList<QWidget *> fields{fName, fUiName, fSteps, fStepMode, fStepNames, fUiType, fMin, fMax, fUnit, fDecimals, fDefault,
                                 fDefaultOnOff, fPersistence, fTooltipPos, fTooltipText, fOrientation, fInset1, fInset2,
                                 fHandleSize, fBlend, fTarget, fFont, fX, fY, fW, fH};
   for(auto w: fields)
@@ -1391,7 +1436,8 @@ void PanelEditor::updateSettings(const Element *e)
   }
 
   fUiName->setText(e->uiName);
-  fSteps->setValue(e->steps);
+  fStepMode->setCurrentIndex(e->steps >= 2 ? 1 : 0);
+  fSteps->setValue(qMax(2, e->steps));
   fStepNames->setText(e->stepNames.join(QStringLiteral(", ")));
   fUiType->setCurrentIndex(qMax(0, fUiType->findData(e->uiType == QStringLiteral("linear") ? QStringLiteral("linear") : QString())));
   fMin->setValue(e->minValue);
@@ -1420,7 +1466,23 @@ void PanelEditor::updateSettings(const Element *e)
     fDefault->setSuffix(QStringLiteral(" %"));
     fDefault->setValue(e->defaultValue.value_or(50));
   }
-  fDefaultOnOff->setCurrentIndex(e->defaultValue.value_or(0) != 0 ? 1 : 0);
+  fDefaultOnOff->clear();
+  if(stepped)
+    for(int i = 0; i < e->steps; i++)
+      fDefaultOnOff->addItem(QStringLiteral("%1: %2").arg(i + 1).arg(e->stepNames.value(i, QString::number(i + 1))));
+  else
+    fDefaultOnOff->addItems({QStringLiteral("Off"), QStringLiteral("On")});
+  {
+    const int d = int(e->defaultValue.value_or(0));
+    if(d >= 0 && d < fDefaultOnOff->count())
+      fDefaultOnOff->setCurrentIndex(d);
+    else
+    {
+      // out of range (shown, and reported)
+      fDefaultOnOff->addItem(QStringLiteral("%1 (not a step)").arg(d + 1));
+      fDefaultOnOff->setCurrentIndex(fDefaultOnOff->count() - 1);
+    }
+  }
   fPersistence->setCurrentIndex(qMax(0, fPersistence->findData(e->persistence == QStringLiteral("patch") ? QString() : e->persistence)));
   fTooltipPos->setCurrentIndex(qMax(0, fTooltipPos->findData(e->tooltipPosition)));
   fTooltipText->setText(e->tooltipTemplate);
@@ -1435,10 +1497,10 @@ void PanelEditor::updateSettings(const Element *e)
 
   // problems: marked on their field, listed in Problems
   const QHash<QString, QWidget *> byField{
-    {QStringLiteral("uiName"), fUiName},       {QStringLiteral("steps"), fSteps},
+    {QStringLiteral("uiName"), fUiName},       {QStringLiteral("steps"), fStepMode},
     {QStringLiteral("stepNames"), fStepNames}, {QStringLiteral("uiType"), fUiType},
     {QStringLiteral("maxValue"), fMax},        {QStringLiteral("unit"), fUnit},
-    {QStringLiteral("decimals"), fDecimals},   {QStringLiteral("defaultValue"), number ? static_cast<QWidget *>(fDefault) : fDefaultOnOff},
+    {QStringLiteral("decimals"), fDecimals},   {QStringLiteral("defaultValue"), number && !stepped ? static_cast<QWidget *>(fDefault) : fDefaultOnOff},
     {QStringLiteral("persistence"), fPersistence}, {QStringLiteral("tooltipPosition"), fTooltipPos},
     {QStringLiteral("tooltipTemplate"), fTooltipText}, {QStringLiteral("orientation"), fOrientation},
     {QStringLiteral("handleSize"), fHandleSize}, {QStringLiteral("blendMode"), fBlend}};

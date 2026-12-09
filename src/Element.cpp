@@ -293,7 +293,14 @@ QList<QPair<QString, QString>> settingsProblems(const Element &e)
 
 QStringList displayFonts()
 {
-  return {QStringLiteral("LCD font"), QStringLiteral("Bold LCD font"), QStringLiteral("Arial medium large font")};
+  // the SDK's text styles (as listed by RE Edit)
+  QStringList fonts;
+  for(const char *f: {"LCD font", "Bold LCD font", "Small LCD font", "Big bold LCD font", "Huge bold LCD font", "Label font",
+                      "Small label font", "Arial small font", "Arial medium small font", "Arial medium font",
+                      "Arial medium bold font", "Arial medium large font", "Arial medium large bold font",
+                      "Arial large font", "Arial large bold font", "Arial medium large toolbar font"})
+    fonts << QString::fromLatin1(f);
+  return fonts;
 }
 
 namespace {

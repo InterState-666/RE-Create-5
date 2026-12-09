@@ -73,6 +73,13 @@ target_link_libraries(test_generator PRIVATE recreate_core miniz Qt6::Test)
 target_compile_definitions(test_generator PRIVATE RECREATE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME test_generator COMMAND test_generator)
 
+# the Element panel, driven like a user does
+qt_add_executable(test_editor tests/test_editor.cpp src/PanelEditor.h src/PanelEditor.cpp
+                  src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp)
+target_link_libraries(test_editor PRIVATE recreate_core Qt6::Widgets Qt6::Test)
+add_test(NAME test_editor COMMAND test_editor)
+set_tests_properties(test_editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # re-edit's own media library tests, unchanged
 add_executable(test_reedit_media tests/re-edit/TestMediaLibrary.cpp tests/gtest-shim/main.cpp)
 target_include_directories(test_reedit_media PRIVATE tests/gtest-shim)

@@ -1,0 +1,299 @@
+// Types into every field of the Element panel, the way a user does, and checks that the element changes (and that
+// problems are marked on their field).
+#include "Generator.h"
+#include "PanelEditor.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QVBoxLayout>
+#include <QtTest>
+#include <memory>
+
+using namespace recreate;
+
+class TestEditor : public QObject
+{
+  Q_OBJECT
+
+  std::unique_ptr<PanelEditor> fEditor;
+  std::unique_ptr<Generator> fGenerator;
+  QList<Element> fElements;
+  QWidget *fWindow{};
+
+  void setElements(const QList<Element> &elements)
+  {
+    fElements = elements;
+    REInfo info;
+    info.longName = QStringLiteral("Editor Test");
+    info.manufacturer = QStringLiteral("Acme");
+    info.mediumName = QStringLiteral("Editor Test");
+    info.shortName = QStringLiteral("EdTest");
+    info.productId = QStringLiteral("com.acme.EdTest");
+    info.sizeInU = 2;
+    info.elements = elements;
+    fGenerator = std::make_unique<Generator>(info);
+    fEditor->setProject(fGenerator.get(), fElements, fGenerator->elementErrors());
+  }
+
+  template<typename T>
+  T *field(const char *name)
+  {
+    auto w = fEditor->propertiesWidget()->findChild<T *>(QString::fromLatin1(name));
+    if(!w)
+      qFatal("no field %s", name);
+    return w;
+  }
+
+  const Element &element(const QString &name)
+  {
+    for(const auto &e: fElements)
+      if(e.name == name)
+        return e;
+    qFatal("no element %s", qPrintable(name));
+  }
+
+  void select(const QString &name)
+  {
+    fEditor->selectElement(name);
+    QTest::qWait(20);
+  }
+
+  // the tab holding w is shown first (as a user clicks on it)
+  void reveal(QWidget *w)
+  {
+    for(QWidget *p = w; p; p = p->parentWidget())
+      if(auto tabs = qobject_cast<QTabWidget *>(p))
+      {
+        for(int i = 0; i < tabs->count(); i++)
+          if(tabs->widget(i)->isAncestorOf(w))
+          {
+            QVERIFY2(tabs->isTabVisible(i), qPrintable(w->objectName() + QStringLiteral(": its tab is hidden")));
+            tabs->setCurrentIndex(i);
+          }
+        break;
+      }
+  }
+
+  // what a user does: click in the field, select its text, type, press Return
+  void type(QWidget *w, const QString &text)
+  {
+    reveal(w);
+    QVERIFY2(w->isVisibleTo(fEditor->propertiesWidget()) && w->isEnabled(), qPrintable(w->objectName()));
+    QLineEdit *le = qobject_cast<QLineEdit *>(w);
+    if(!le)
+      le = w->findChild<QLineEdit *>();
+    QVERIFY(le);
+    w->setFocus();
+    le->selectAll();
+    QTest::keyClicks(le, text);
+    QTest::keyClick(le, Qt::Key_Return);
+    QTest::qWait(30);
+  }
+  void choose(QComboBox *c, int index)
+  {
+    reveal(c);
+    QVERIFY2(c->isVisibleTo(fEditor->propertiesWidget()) && c->isEnabled(), qPrintable(c->objectName()));
+    c->setCurrentIndex(index);
+    emit c->activated(index);
+    QTest::qWait(30);
+  }
+  void choose(QComboBox *c, const QString &text)
+  {
+    const int i = c->findText(text, Qt::MatchStartsWith);
+    QVERIFY2(i >= 0, qPrintable(c->objectName() + QStringLiteral(": ") + text));
+    choose(c, i);
+  }
+  void click(QAbstractButton *b)
+  {
+    reveal(b);
+    QVERIFY2(b->isVisibleTo(fEditor->propertiesWidget()) && b->isEnabled(), qPrintable(b->objectName()));
+    b->click();
+    QTest::qWait(30);
+  }
+
+private slots:
+  void init()
+  {
+    fEditor = std::make_unique<PanelEditor>();
+    connect(fEditor.get(), &PanelEditor::elementsChanged, this,
+            [this](const QList<Element> &elements, const QString &, int) { setElements(elements); }, Qt::QueuedConnection);
+    fWindow = new QWidget;
+    auto l = new QVBoxLayout(fWindow);
+    l->addWidget(fEditor.get());
+    l->addWidget(fEditor->propertiesWidget());
+    fWindow->resize(1400, 900);
+    fWindow->show();
+    QList<Element> elements;
+    elements << Element{ElementType::knob, QStringLiteral("Gain"), Panel::front, 400, 200, QString()}
+             << Element{ElementType::slider, QStringLiteral("Mix"), Panel::front, 1300, 300, QString()}
+             << Element{ElementType::toggle_button, QStringLiteral("Bypass"), Panel::front, 700, 200, QString()}
+             << Element{ElementType::decal, QStringLiteral("Logo"), Panel::front, 2500, 300, QString()}
+             << Element{ElementType::cv_input, QStringLiteral("GainCV"), Panel::back, 400, 300, QString()};
+    setElements(elements);
+  }
+  void cleanup()
+  {
+    // the window owns the editor (in its layout) and the properties widget
+    fEditor.release();
+    delete fWindow;
+    fWindow = nullptr;
+  }
+
+  void knobValue()
+  {
+    select(QStringLiteral("Gain"));
+    type(field<QLineEdit>("uiName"), QStringLiteral("Input Gain"));
+    QCOMPARE(element(QStringLiteral("Gain")).uiName, QStringLiteral("Input Gain"));
+
+    choose(field<QComboBox>("stepMode"), QStringLiteral("Stepped"));
+    QCOMPARE(element(QStringLiteral("Gain")).steps, 3);
+    type(field<QSpinBox>("steps"), QStringLiteral("5"));
+    QCOMPARE(element(QStringLiteral("Gain")).steps, 5);
+    type(field<QLineEdit>("stepNames"), QStringLiteral("A, B, C, D, E"));
+    QCOMPARE(element(QStringLiteral("Gain")).stepNames, (QStringList{"A", "B", "C", "D", "E"}));
+    choose(field<QComboBox>("defaultChoice"), 2);
+    QCOMPARE(element(QStringLiteral("Gain")).defaultValue.value_or(-1), 2.0);
+
+    choose(field<QComboBox>("stepMode"), QStringLiteral("Continuous"));
+    QCOMPARE(element(QStringLiteral("Gain")).steps, 0);
+    type(field<QDoubleSpinBox>("default"), QStringLiteral("75"));
+    QCOMPARE(element(QStringLiteral("Gain")).defaultValue.value_or(-1), 75.0);
+    type(field<QSpinBox>("decimals"), QStringLiteral("2"));
+    QCOMPARE(element(QStringLiteral("Gain")).decimals, 2);
+
+    choose(field<QComboBox>("uiType"), QStringLiteral("Range"));
+    QCOMPARE(element(QStringLiteral("Gain")).uiType, QStringLiteral("linear"));
+    type(field<QDoubleSpinBox>("min"), QStringLiteral("-24"));
+    type(field<QDoubleSpinBox>("max"), QStringLiteral("12"));
+    type(field<QLineEdit>("unit"), QStringLiteral("dB"));
+    type(field<QDoubleSpinBox>("default"), QStringLiteral("3"));
+    const auto &g = element(QStringLiteral("Gain"));
+    QCOMPARE(g.minValue, -24.0);
+    QCOMPARE(g.maxValue, 12.0);
+    QCOMPARE(g.unit, QStringLiteral("dB"));
+    QCOMPARE(g.defaultValue.value_or(0), 3.0);
+    QVERIFY(fGenerator->elementErrors().isEmpty());
+
+    choose(field<QComboBox>("persistence"), QStringLiteral("Song"));
+    QCOMPARE(element(QStringLiteral("Gain")).persistence, QStringLiteral("song"));
+  }
+
+  void problemsAreMarked()
+  {
+    select(QStringLiteral("Gain"));
+    type(field<QDoubleSpinBox>("default"), QStringLiteral("120"));  // percent: 0 to 100
+    QCOMPARE(element(QStringLiteral("Gain")).defaultValue.value_or(0), 120.0);
+    QVERIFY(!field<QDoubleSpinBox>("default")->styleSheet().isEmpty());
+    QVERIFY(field<QLabel>("problems")->text().contains(QStringLiteral("outside 0 to 100")));
+    type(field<QDoubleSpinBox>("default"), QStringLiteral("40"));
+    QVERIFY(field<QDoubleSpinBox>("default")->styleSheet().isEmpty());
+    QVERIFY(field<QLabel>("problems")->text().contains(QStringLiteral("No problems")));
+
+    type(field<QLineEdit>("name"), QStringLiteral("2bad"));
+    QVERIFY(!field<QLineEdit>("name")->styleSheet().isEmpty());
+    type(field<QLineEdit>("name"), QStringLiteral("Gain"));
+  }
+
+  void widgetSettings()
+  {
+    select(QStringLiteral("Gain"));
+    choose(field<QComboBox>("tooltipPosition"), QStringLiteral("Top left"));
+    type(field<QLineEdit>("tooltipText"), QStringLiteral("Gain ^0"));
+    click(field<QCheckBox>("remoteBox"));
+    click(field<QCheckBox>("automationRect"));
+    const auto &g = element(QStringLiteral("Gain"));
+    QCOMPARE(g.tooltipPosition, QStringLiteral("top_left"));
+    QCOMPARE(g.tooltipTemplate, QStringLiteral("Gain ^0"));
+    QVERIFY(!g.showRemoteBox);
+    QVERIFY(!g.showAutomationRect);
+
+    select(QStringLiteral("Mix"));
+    choose(field<QComboBox>("orientation"), QStringLiteral("Horizontal"));
+    click(field<QCheckBox>("inverted"));
+    type(field<QSpinBox>("inset1"), QStringLiteral("10"));
+    type(field<QSpinBox>("inset2"), QStringLiteral("20"));
+    type(field<QSpinBox>("handleSize"), QStringLiteral("30"));
+    const auto &m = element(QStringLiteral("Mix"));
+    QCOMPARE(m.orientation, QStringLiteral("horizontal"));
+    QVERIFY(m.inverted);
+    QCOMPARE(m.inset1, 10);
+    QCOMPARE(m.inset2, 20);
+    QCOMPARE(m.handleSize, 30);
+
+    select(QStringLiteral("Bypass"));
+    choose(field<QComboBox>("defaultChoice"), QStringLiteral("On"));
+    QCOMPARE(element(QStringLiteral("Bypass")).defaultValue.value_or(0), 1.0);
+
+    select(QStringLiteral("Logo"));
+    choose(field<QComboBox>("blend"), QStringLiteral("Luminance"));
+    QCOMPARE(element(QStringLiteral("Logo")).blendMode, QStringLiteral("luminance"));
+
+    select(QStringLiteral("GainCV"));
+    type(field<QLineEdit>("uiName"), QStringLiteral("Gain CV"));
+    QCOMPARE(element(QStringLiteral("GainCV")).uiName, QStringLiteral("Gain CV"));
+    QVERIFY(fGenerator->elementErrors().isEmpty());
+  }
+
+  void elementFields()
+  {
+    select(QStringLiteral("Gain"));
+    type(field<QSpinBox>("x"), QStringLiteral("500"));
+    type(field<QSpinBox>("y"), QStringLiteral("250"));
+    QCOMPARE(element(QStringLiteral("Gain")).x, 500);
+    QCOMPARE(element(QStringLiteral("Gain")).y, 250);
+    if(field<QCheckBox>("lockAspect")->isChecked())
+      click(field<QCheckBox>("lockAspect"));  // off
+    type(field<QSpinBox>("width"), QStringLiteral("150"));
+    type(field<QSpinBox>("height"), QStringLiteral("160"));
+    QCOMPARE(element(QStringLiteral("Gain")).width, 150);
+    QCOMPARE(element(QStringLiteral("Gain")).height, 160);
+    click(field<QPushButton>("originalSize"));
+    QCOMPARE(element(QStringLiteral("Gain")).width, 0);
+
+    type(field<QLineEdit>("name"), QStringLiteral("Drive"));
+    QCOMPARE(fElements.first().name, QStringLiteral("Drive"));
+  }
+
+  void labelsAndDisplays()
+  {
+    select(QStringLiteral("Gain"));
+    click(field<QPushButton>("addLabel"));
+    QVERIFY(fElements.last().type == ElementType::label);
+    QCOMPARE(fElements.last().name, QStringLiteral("GainLabel"));
+    // the new label is selected
+    type(field<QLineEdit>("text"), QStringLiteral("GAIN"));
+    type(field<QSpinBox>("textSize"), QStringLiteral("60"));
+    click(field<QCheckBox>("bold"));
+    const auto &l = element(QStringLiteral("GainLabel"));
+    QCOMPARE(l.text, QStringLiteral("GAIN"));
+    QCOMPARE(l.textSize, 60);
+    QCOMPARE(l.font, QStringLiteral("bold"));
+
+    select(QStringLiteral("Gain"));
+    click(field<QPushButton>("addDisplay"));
+    QVERIFY(fElements.last().type == ElementType::readout);
+    QCOMPARE(fElements.last().target, QStringLiteral("Gain"));
+    choose(field<QComboBox>("target"), QStringLiteral("Mix"));
+    choose(field<QComboBox>("font"), QStringLiteral("Bold LCD font"));
+    QCOMPARE(element(QStringLiteral("GainDisplay")).target, QStringLiteral("Mix"));
+    QCOMPARE(element(QStringLiteral("GainDisplay")).font, QStringLiteral("Bold LCD font"));
+    QVERIFY2(fGenerator->elementErrors().isEmpty(), qPrintable(fGenerator->elementErrors().join(u'\n')));
+  }
+};
+
+int main(int argc, char **argv)
+{
+  QApplication app(argc, argv);
+  Q_INIT_RESOURCE(templates);
+  TestEditor t;
+  return QTest::qExec(&t, argc, argv);
+}
+
+#include "test_editor.moc"
