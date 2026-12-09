@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QImage>
 #include <QRegularExpression>
+#include <cmath>
 #include <cstring>
 
 namespace recreate {
@@ -211,6 +212,84 @@ bool isResizable(ElementType t) { return !isSocket(t) && t != ElementType::backg
 bool hasGeneratedImage(ElementType t) { return t == ElementType::label || t == ElementType::readout; }
 
 bool canHaveLabel(ElementType t) { return hasProperty(t) || isSocket(t) || t == ElementType::readout; }
+
+QStringList tooltipPositions()
+{
+  return {QStringLiteral("bottom_left"), QStringLiteral("bottom"), QStringLiteral("bottom_right"),
+          QStringLiteral("right"),       QStringLiteral("top_right"), QStringLiteral("top"),
+          QStringLiteral("top_left"),    QStringLiteral("left"),     QStringLiteral("no_tooltip")};
+}
+
+bool isNumber(ElementType t) { return t == ElementType::knob || t == ElementType::slider; }
+
+QList<QPair<QString, QString>> settingsProblems(const Element &e)
+{
+  QList<QPair<QString, QString>> p;
+  auto add = [&p](const char *field, const QString &msg) { p << qMakePair(QString::fromLatin1(field), msg); };
+  if(e.uiName.size() > 64)
+    add("uiName", QStringLiteral("the name shown in Reason is longer than 64 characters."));
+  if(e.uiName.contains(u'"') || e.uiName.contains(u'\\'))
+    add("uiName", QStringLiteral("the name shown in Reason cannot contain quotes or backslashes."));
+  if(!e.persistence.isEmpty() && e.persistence != QStringLiteral("song") && e.persistence != QStringLiteral("none") &&
+     e.persistence != QStringLiteral("patch"))
+    add("persistence", QStringLiteral("unknown persistence %1.").arg(e.persistence));
+  if(!e.tooltipPosition.isEmpty() && !tooltipPositions().contains(e.tooltipPosition))
+    add("tooltipPosition", QStringLiteral("unknown tooltip position %1.").arg(e.tooltipPosition));
+  if(e.tooltipTemplate.contains(u'"') || e.tooltipTemplate.contains(u'\\'))
+    add("tooltipTemplate", QStringLiteral("the tooltip cannot contain quotes or backslashes."));
+  if(!e.blendMode.isEmpty() && e.blendMode != QStringLiteral("normal") && e.blendMode != QStringLiteral("luminance"))
+    add("blendMode", QStringLiteral("unknown blend mode %1.").arg(e.blendMode));
+
+  if(isNumber(e.type))
+  {
+    if(e.steps == 1 || e.steps < 0 || e.steps > 128)
+      add("steps", QStringLiteral("steps must be 0 (continuous) or 2 to 128."));
+    else if(e.steps >= 2)
+    {
+      if(!e.stepNames.isEmpty() && e.stepNames.size() != e.steps)
+        add("stepNames", QStringLiteral("%1 step names for %2 steps.").arg(e.stepNames.size()).arg(e.steps));
+      for(const auto &n: e.stepNames)
+        if(n.trimmed().isEmpty() || n.contains(u'"') || n.contains(u'\\'))
+        {
+          add("stepNames", QStringLiteral("step names cannot be empty or contain quotes or backslashes."));
+          break;
+        }
+      if(e.defaultValue && (*e.defaultValue < 0 || *e.defaultValue > e.steps - 1 || *e.defaultValue != std::floor(*e.defaultValue)))
+        add("defaultValue", QStringLiteral("the default step must be 0 to %1.").arg(e.steps - 1));
+    }
+    else if(e.uiType == QStringLiteral("linear"))
+    {
+      if(!(e.minValue < e.maxValue))
+        add("maxValue", QStringLiteral("the maximum must be more than the minimum."));
+      else if(e.defaultValue && (*e.defaultValue < e.minValue || *e.defaultValue > e.maxValue))
+        add("defaultValue", QStringLiteral("the default %1 is outside %2 to %3.").arg(*e.defaultValue).arg(e.minValue).arg(e.maxValue));
+      if(e.unit.contains(u'"') || e.unit.contains(u'\\') || e.unit.size() > 16)
+        add("unit", QStringLiteral("the unit must be 16 characters at most, without quotes or backslashes."));
+    }
+    else
+    {
+      if(!e.uiType.isEmpty() && e.uiType != QStringLiteral("percent"))
+        add("uiType", QStringLiteral("unknown display %1.").arg(e.uiType));
+      if(e.defaultValue && (*e.defaultValue < 0 || *e.defaultValue > 100))
+        add("defaultValue", QStringLiteral("the default %1 % is outside 0 to 100 %.").arg(*e.defaultValue));
+    }
+    if(e.decimals < 0 || e.decimals > 6)
+      add("decimals", QStringLiteral("decimals must be 0 to 6."));
+    if(e.type == ElementType::slider)
+    {
+      if(!e.orientation.isEmpty() && e.orientation != QStringLiteral("vertical") && e.orientation != QStringLiteral("horizontal"))
+        add("orientation", QStringLiteral("unknown orientation %1.").arg(e.orientation));
+      if(e.inset1 < 0 || e.inset2 < 0 || e.handleSize < 0)
+        add("handleSize", QStringLiteral("handle insets and size cannot be negative."));
+    }
+  }
+  else if(e.type == ElementType::toggle_button || e.type == ElementType::momentary_button)
+  {
+    if(e.defaultValue && *e.defaultValue != 0 && *e.defaultValue != 1)
+      add("defaultValue", QStringLiteral("a button's default is off (0) or on (1)."));
+  }
+  return p;
+}
 
 QStringList displayFonts()
 {

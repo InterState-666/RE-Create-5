@@ -43,7 +43,7 @@ namespace recreate {
 
 namespace {
 // bumped when the default dock layout changes, so an older saved layout is not restored
-constexpr int kLayoutVersion = 3;
+constexpr int kLayoutVersion = 4;
 
 QLabel *descLabel(const QString &text)
 {
@@ -228,7 +228,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fLibraryDock->setWidget(fLibrary);
   addDockWidget(Qt::RightDockWidgetArea, fLibraryDock);
   resizeDocks({fLibraryDock, fDeviceDock}, {320, 360}, Qt::Horizontal);
-  resizeDocks({fElementDock}, {170}, Qt::Vertical);
+  resizeDocks({fElementDock}, {300}, Qt::Vertical);
   {
     // the layout the user arranged last time
     QSettings s;

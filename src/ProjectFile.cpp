@@ -86,6 +86,32 @@ QByteArray projectFileContent(const REInfo &info, const Generator &generator, co
         o.insert(QLatin1String(k), v);
     if(e.textSize > 0)
       o.insert(QStringLiteral("text_size"), e.textSize);
+    // property and widget settings, only when they differ from the defaults
+    for(const auto &[k, v]: {std::pair{"ui_name", e.uiName}, std::pair{"ui_type", e.uiType}, std::pair{"unit", e.unit},
+                             std::pair{"persistence", e.persistence}, std::pair{"tooltip_position", e.tooltipPosition},
+                             std::pair{"tooltip_template", e.tooltipTemplate}, std::pair{"blend_mode", e.blendMode},
+                             std::pair{"orientation", e.orientation}})
+      if(!v.isEmpty())
+        o.insert(QLatin1String(k), v);
+    if(e.defaultValue)
+      o.insert(QStringLiteral("default"), *e.defaultValue);
+    if(e.uiType == QStringLiteral("linear"))
+    {
+      o.insert(QStringLiteral("min"), e.minValue);
+      o.insert(QStringLiteral("max"), e.maxValue);
+    }
+    for(const auto &[k, v]: {std::pair{"steps", e.steps}, std::pair{"decimals", e.decimals}, std::pair{"inset1", e.inset1},
+                             std::pair{"inset2", e.inset2}, std::pair{"handle_size", e.handleSize}})
+      if(v != 0)
+        o.insert(QLatin1String(k), v);
+    if(!e.stepNames.isEmpty())
+      o.insert(QStringLiteral("step_names"), QJsonArray::fromStringList(e.stepNames));
+    if(!e.showRemoteBox)
+      o.insert(QStringLiteral("show_remote_box"), false);
+    if(!e.showAutomationRect)
+      o.insert(QStringLiteral("show_automation_rect"), false);
+    if(e.inverted)
+      o.insert(QStringLiteral("inverted"), true);
     elements << o;
   }
   QJsonObject hashes;
@@ -151,6 +177,28 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
       e.font = o.value(QStringLiteral("font")).toString();
       e.target = o.value(QStringLiteral("target")).toString();
       e.textSize = o.value(QStringLiteral("text_size")).toInt();
+      e.uiName = o.value(QStringLiteral("ui_name")).toString();
+      e.uiType = o.value(QStringLiteral("ui_type")).toString();
+      e.unit = o.value(QStringLiteral("unit")).toString();
+      e.persistence = o.value(QStringLiteral("persistence")).toString();
+      e.tooltipPosition = o.value(QStringLiteral("tooltip_position")).toString();
+      e.tooltipTemplate = o.value(QStringLiteral("tooltip_template")).toString();
+      e.blendMode = o.value(QStringLiteral("blend_mode")).toString();
+      e.orientation = o.value(QStringLiteral("orientation")).toString();
+      if(o.contains(QStringLiteral("default")))
+        e.defaultValue = o.value(QStringLiteral("default")).toDouble();
+      e.minValue = o.value(QStringLiteral("min")).toDouble(0);
+      e.maxValue = o.value(QStringLiteral("max")).toDouble(100);
+      e.steps = o.value(QStringLiteral("steps")).toInt();
+      e.decimals = o.value(QStringLiteral("decimals")).toInt();
+      e.inset1 = o.value(QStringLiteral("inset1")).toInt();
+      e.inset2 = o.value(QStringLiteral("inset2")).toInt();
+      e.handleSize = o.value(QStringLiteral("handle_size")).toInt();
+      for(const auto &n: o.value(QStringLiteral("step_names")).toArray())
+        e.stepNames << n.toString();
+      e.showRemoteBox = o.value(QStringLiteral("show_remote_box")).toBool(true);
+      e.showAutomationRect = o.value(QStringLiteral("show_automation_rect")).toBool(true);
+      e.inverted = o.value(QStringLiteral("inverted")).toBool(false);
       if(hasGeneratedImage(e.type))
       {
         // made again from the text / size

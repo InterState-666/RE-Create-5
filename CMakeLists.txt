@@ -91,4 +91,8 @@ if(RECREATE_LUA)
     COMMAND sh -c "rm -rf labels-out && mkdir labels-out && RECREATE_DUMP_DIR=labels-out \"$<TARGET_FILE:test_generator>\" elementsLabels >/dev/null && \"${RECREATE_LUA}\" \"${CMAKE_CURRENT_SOURCE_DIR}/tests/check_project.lua\" labels-out/com.acmeaudio.LblDev-plugin"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   set_tests_properties(check_labels_lua PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME check_settings_lua
+    COMMAND sh -c "rm -rf settings-out && mkdir settings-out && RECREATE_DUMP_DIR=settings-out \"$<TARGET_FILE:test_generator>\" elementsSettings >/dev/null && \"${RECREATE_LUA}\" \"${CMAKE_CURRENT_SOURCE_DIR}/tests/check_project.lua\" settings-out/com.acmeaudio.SetDev-plugin"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(check_settings_lua PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

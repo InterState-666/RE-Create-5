@@ -5,6 +5,7 @@
 #include <QMetaType>
 #include <QString>
 #include <QStringList>
+#include <optional>
 
 namespace recreate {
 
@@ -48,6 +49,11 @@ bool hasGeneratedImage(ElementType t);
 // true for the types that can have a label added under them
 bool canHaveLabel(ElementType t);
 
+// Positions of a widget's tooltip in hdgui_2D.lua (as in RE Edit)
+QStringList tooltipPositions();
+// true for the number properties (knob, slider)
+bool isNumber(ElementType t);
+
 // Fonts of jbox_display.draw_text (used by the Rack Extension SDK examples)
 QStringList displayFonts();
 constexpr int kDefaultLabelSize = 40;          // text height in hi-res pixels (8 px at 1x)
@@ -72,15 +78,49 @@ struct Element
   QString font;       // label: "bold" or empty; readout: one of displayFonts(), empty: the first
   QString target;     // readout: name of the element (knob, slider, button) whose value is displayed
 
+  // Property (knobs, sliders, buttons) in motherboard_def.lua; sockets use uiName only
+  QString uiName;           // name shown in Reason (texts.lua), empty: the element's name
+  std::optional<double> defaultValue;  // in display units: percent 0-100, linear min-max, step index, button 0/1
+  int steps = 0;            // knob / slider: 0 continuous, 2+ stepped (ui_selector with stepNames)
+  QString uiType;           // knob / slider, continuous: "percent" (default) or "linear"
+  double minValue = 0;      // linear: shown range
+  double maxValue = 100;
+  QString unit;             // linear: text after the value ("dB", "Hz")
+  int decimals = 0;         // percent / linear
+  QStringList stepNames;    // stepped: one name per step (empty: 1, 2, 3...)
+  QString persistence;      // "" (patch), "song" or "none"
+
+  // Widget (hdgui_2D.lua), as in RE Edit
+  bool showRemoteBox = true;
+  bool showAutomationRect = true;
+  QString tooltipPosition;  // "" (Reason's default) or one of tooltipPositions()
+  QString tooltipTemplate;  // e.g. "^0" (empty: Reason's default)
+  QString blendMode;        // decal / label: "" (normal) or "luminance" (written as a static_decoration widget)
+  // slider (sequence_fader)
+  QString orientation;      // "" (vertical) or "horizontal"
+  bool inverted = false;
+  int inset1 = 0;           // handle insets and size (0: not written)
+  int inset2 = 0;
+  int handleSize = 0;
+
   // The image file; for labels and readouts an image rendered into a cache folder (named after the element)
   QString imagePath() const;
   bool operator==(const Element &o) const
   {
     return type == o.type && name == o.name && panel == o.panel && x == o.x && y == o.y && image == o.image &&
            width == o.width && height == o.height && notes == o.notes && text == o.text && textSize == o.textSize &&
-           color == o.color && font == o.font && target == o.target;
+           color == o.color && font == o.font && target == o.target && uiName == o.uiName &&
+           defaultValue == o.defaultValue && steps == o.steps && uiType == o.uiType && minValue == o.minValue &&
+           maxValue == o.maxValue && unit == o.unit && decimals == o.decimals && stepNames == o.stepNames &&
+           persistence == o.persistence && showRemoteBox == o.showRemoteBox &&
+           showAutomationRect == o.showAutomationRect && tooltipPosition == o.tooltipPosition &&
+           tooltipTemplate == o.tooltipTemplate && blendMode == o.blendMode && orientation == o.orientation &&
+           inverted == o.inverted && inset1 == o.inset1 && inset2 == o.inset2 && handleSize == o.handleSize;
   }
 };
+
+// Problems with the property / widget settings of e, as (field, message); field is the Element member name
+QList<QPair<QString, QString>> settingsProblems(const Element &e);
 
 // Image key (file name without .png) of a PNG path, e.g. "Knob_01_63frames"
 QString imageKey(const QString &path);

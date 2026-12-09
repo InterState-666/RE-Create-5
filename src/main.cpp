@@ -59,6 +59,39 @@ int main(int argc, char *argv[])
     add(ElementType::cv_output, QStringLiteral("EnvOut"), Panel::back, 600, 300);
     add(ElementType::audio_input, QStringLiteral("Sidechain"), Panel::back, 800, 300);
     add(ElementType::audio_output, QStringLiteral("DryOut"), Panel::back, 1000, 300);
+    // labels, a value display and property / widget settings
+    {
+      Element label{ElementType::label, QStringLiteral("GainLabel"), Panel::front, 430, 420, QString()};
+      label.text = QStringLiteral("GAIN");
+      Element display{ElementType::readout, QStringLiteral("GainDisplay"), Panel::front, 650, 420, QString()};
+      display.target = QStringLiteral("Gain");
+      info.elements << label << display;
+      for(auto &e: info.elements)
+      {
+        if(e.name == QStringLiteral("Mix"))
+        {
+          e.uiName = QStringLiteral("Dry/Wet");
+          e.uiType = QStringLiteral("linear");
+          e.minValue = -24;
+          e.maxValue = 12;
+          e.unit = QStringLiteral("dB");
+          e.decimals = 1;
+          e.defaultValue = 0;
+          e.tooltipPosition = QStringLiteral("top");
+          e.tooltipTemplate = QStringLiteral("Mix ^0");
+        }
+        if(e.name == QStringLiteral("Bypass"))
+        {
+          e.defaultValue = 1;
+          e.showAutomationRect = false;
+        }
+        if(e.name == QStringLiteral("Reset"))
+        {
+          e.persistence = QStringLiteral("none");
+          e.showRemoteBox = false;
+        }
+      }
+    }
     Generator gen(info);
     const auto files = gen.generateFiles();
     QString error = gen.errors().join(u' ');

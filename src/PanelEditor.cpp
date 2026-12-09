@@ -5,6 +5,10 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QTabWidget>
+#include <QDoubleSpinBox>
+#include <QGroupBox>
+#include <QScrollArea>
 #include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -391,23 +395,54 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   fElementErrors = new QLabel;
   fElementErrors->setWordWrap(true);
   fElementErrors->setStyleSheet(QStringLiteral("color: #c0392b;"));
-  // in columns: the panel sits under the editor (wide and short)
-  auto columns = new QHBoxLayout(fProps);
-  columns->setContentsMargins(8, 4, 8, 4);
-  columns->setSpacing(18);
-  auto column = [columns] {
-    auto f = new QFormLayout;
+  // in sections side by side: the panel sits under the editor (wide and short) and scrolls sideways when needed
+  auto content = new QWidget;
+  auto columns = new QHBoxLayout(content);
+  columns->setContentsMargins(6, 2, 6, 2);
+  columns->setSpacing(8);
+  // left: the element and its problems; right: one tab per kind of setting (only those that apply)
+  auto left = new QVBoxLayout;
+  left->setSpacing(6);
+  columns->addLayout(left, 0);
+  fTabs = new QTabWidget;
+  fTabs->setDocumentMode(true);
+  columns->addWidget(fTabs, 1);
+  auto section = [this, left](const QString &title, QGroupBox **box) {
+    const bool inTab = title != QStringLiteral("Element") && title != QStringLiteral("Problems");
+    *box = new QGroupBox(inTab ? QString() : title);
+    auto f = new QFormLayout(*box);
     f->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    columns->addLayout(f, 1);
+    f->setContentsMargins(8, 6, 8, 6);
+    f->setVerticalSpacing(4);
+    if(inTab)
+    {
+      (*box)->setFlat(true);
+      auto page = new QScrollArea;
+      page->setWidget(*box);
+      page->setWidgetResizable(true);
+      page->setFrameShape(QFrame::NoFrame);
+      fTabs->addTab(page, title);
+      (*box)->setProperty("tabPage", QVariant::fromValue<QObject *>(page));
+    }
+    else
+      left->addWidget(*box);
     return f;
   };
-  auto identity = column();
-  identity->addRow(QStringLiteral("Name"), fName);
+  auto tip = [](QWidget *w, const QString &text) { w->setToolTip(text); return w; };
+
+  // Element: what it is and its names
+  auto identity = section(QStringLiteral("Element"), &fGroupElement);
+  fUiName = new QLineEdit;
+  fUiName->setPlaceholderText(QStringLiteral("(same as the name)"));
+  identity->addRow(QStringLiteral("Name"), tip(fName, QStringLiteral("Node and property name in the Lua files: letters, digits and underscores")));
+  identity->addRow(QStringLiteral("Shown as"), tip(fUiName, QStringLiteral("The name Reason shows (remote, automation, tooltips), in texts.lua")));
   identity->addRow(QStringLiteral("Type"), fType);
   identity->addRow(QStringLiteral("Panel"), fElementPanel);
+  identity->addRow(fDelete);
 
-  auto geometry = column();
+  // Position & size
+  auto geometry = section(QStringLiteral("Position && Size"), &fGroupGeometry);
   auto position = new QHBoxLayout;
   position->addWidget(fX, 1);
   position->addWidget(new QLabel(QStringLiteral("Y")));
@@ -416,12 +451,104 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   geometry->addRow(QStringLiteral("Size"), sizeRow);
   geometry->addRow(sizeOptions);
 
-  auto image = column();
-  image->addRow(QStringLiteral("Image"), fImage);
+  // Image
+  auto image = section(QStringLiteral("Image"), &fGroupImage);
+  image->addRow(fImage);
   image->addRow(imageButtons);
-  image->addRow(fElementErrors);
 
-  fLabelColumn = column();
+  // Value: the property in motherboard_def.lua
+  fValueForm = section(QStringLiteral("Value"), &fGroupValue);
+  fSteps = new QSpinBox;
+  fSteps->setRange(0, 128);
+  fSteps->setSpecialValueText(QStringLiteral("Continuous"));
+  fSteps->setKeyboardTracking(false);
+  fUiType = new QComboBox;
+  fUiType->addItem(QStringLiteral("Percent (0 – 100 %)"), QString());
+  fUiType->addItem(QStringLiteral("Range with unit"), QStringLiteral("linear"));
+  fMin = new QDoubleSpinBox;
+  fMax = new QDoubleSpinBox;
+  fDefault = new QDoubleSpinBox;
+  for(auto d: {fMin, fMax, fDefault})
+  {
+    d->setRange(-1e9, 1e9);  // not clamped: a value out of range is shown and reported
+    d->setDecimals(3);
+    d->setKeyboardTracking(false);
+  }
+  auto range = new QHBoxLayout;
+  range->addWidget(fMin, 1);
+  range->addWidget(new QLabel(QStringLiteral("to")));
+  range->addWidget(fMax, 1);
+  fUnit = new QLineEdit;
+  fUnit->setPlaceholderText(QStringLiteral("e.g. dB, Hz, ms"));
+  fDecimals = new QSpinBox;
+  fDecimals->setRange(0, 6);
+  fDecimals->setKeyboardTracking(false);
+  fStepNames = new QLineEdit;
+  fStepNames->setPlaceholderText(QStringLiteral("e.g. Low, Mid, High (empty: 1, 2, 3…)"));
+  fDefaultOnOff = new QComboBox;
+  fDefaultOnOff->addItems({QStringLiteral("Off"), QStringLiteral("On")});
+  fPersistence = new QComboBox;
+  fPersistence->addItem(QStringLiteral("Patch (default)"), QString());
+  fPersistence->addItem(QStringLiteral("Song only"), QStringLiteral("song"));
+  fPersistence->addItem(QStringLiteral("Not saved"), QStringLiteral("none"));
+  fValueForm->addRow(QStringLiteral("Steps"), tip(fSteps, QStringLiteral("Continuous, or a number of positions (2 to 128) with a name each")));
+  fValueForm->addRow(QStringLiteral("Step names"), tip(fStepNames, QStringLiteral("One name per step, separated by commas")));
+  fValueForm->addRow(QStringLiteral("Display"), tip(fUiType, QStringLiteral("How Reason shows the value")));
+  fValueForm->addRow(QStringLiteral("Range"), range);
+  fValueForm->addRow(QStringLiteral("Unit"), fUnit);
+  fValueForm->addRow(QStringLiteral("Decimals"), fDecimals);
+  fValueForm->addRow(QStringLiteral("Default"), tip(fDefault, QStringLiteral("Value of a new device, in the units shown")));
+  fValueForm->addRow(QStringLiteral("Default "), fDefaultOnOff);
+  fValueForm->addRow(QStringLiteral("Saved with"), tip(fPersistence, QStringLiteral("Where Reason keeps the value")));
+
+  // Widget: options of the widget in hdgui_2D.lua (as in RE Edit)
+  fWidgetForm = section(QStringLiteral("Widget"), &fGroupWidget);
+  fTooltipPos = new QComboBox;
+  fTooltipPos->addItem(QStringLiteral("Reason default"), QString());
+  for(const auto &t: tooltipPositions())
+  {
+    QString label = t;
+    label.replace(u'_', u' ');
+    label[0] = label[0].toUpper();
+    fTooltipPos->addItem(label, t);
+  }
+  fTooltipText = new QLineEdit;
+  fTooltipText->setPlaceholderText(QStringLiteral("e.g. Cutoff: ^0 (^0 is the value)"));
+  fRemoteBox = new QCheckBox(QStringLiteral("Remote box"));
+  fAutomationRect = new QCheckBox(QStringLiteral("Automation outline"));
+  auto shows = new QHBoxLayout;
+  shows->addWidget(fRemoteBox);
+  shows->addWidget(fAutomationRect);
+  fOrientation = new QComboBox;
+  fOrientation->addItem(QStringLiteral("Vertical (default)"), QString());
+  fOrientation->addItem(QStringLiteral("Horizontal"), QStringLiteral("horizontal"));
+  fInverted = new QCheckBox(QStringLiteral("Inverted"));
+  fInset1 = new QSpinBox;
+  fInset2 = new QSpinBox;
+  fHandleSize = new QSpinBox;
+  for(auto sp: {fInset1, fInset2, fHandleSize})
+  {
+    sp->setRange(0, 4000);
+    sp->setSpecialValueText(QStringLiteral("auto"));
+    sp->setKeyboardTracking(false);
+  }
+  auto handle = new QHBoxLayout;
+  handle->addWidget(tip(fInset1, QStringLiteral("Inset at the start")), 1);
+  handle->addWidget(tip(fInset2, QStringLiteral("Inset at the end")), 1);
+  handle->addWidget(tip(fHandleSize, QStringLiteral("Handle size")), 1);
+  fBlend = new QComboBox;
+  fBlend->addItem(QStringLiteral("Normal"), QString());
+  fBlend->addItem(QStringLiteral("Luminance"), QStringLiteral("luminance"));
+  fWidgetForm->addRow(QStringLiteral("Tooltip"), fTooltipPos);
+  fWidgetForm->addRow(QStringLiteral("Tooltip text"), tip(fTooltipText, QStringLiteral("Template of the tooltip; ^0 is replaced by the value")));
+  fWidgetForm->addRow(QStringLiteral("Show"), shows);
+  fWidgetForm->addRow(QStringLiteral("Orientation"), fOrientation);
+  fWidgetForm->addRow(QString(), fInverted);
+  fWidgetForm->addRow(QStringLiteral("Handle"), handle);
+  fWidgetForm->addRow(QStringLiteral("Blend"), tip(fBlend, QStringLiteral("Luminance: the image lightens the panel (static_decoration)")));
+
+  // Label / display text
+  fLabelColumn = section(QStringLiteral("Text"), &fGroupText);
   fText = new QLineEdit;
   fText->setPlaceholderText(QStringLiteral("(the element's name)"));
   fTextSize = new QSpinBox;
@@ -439,24 +566,45 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   fFont->addItems(displayFonts());
   fColor = new QPushButton;
   fColor->setToolTip(QStringLiteral("Text color"));
-  fAddLabel = new QPushButton(QStringLiteral("Add Label"));
-  fAddLabel->setToolTip(QStringLiteral("Static text under the element, drawn on the panel (static decoration)"));
-  fAddDisplay = new QPushButton(QStringLiteral("Add Value Display"));
-  fAddDisplay->setToolTip(QStringLiteral("A display that shows the element's current value (custom display)"));
-  auto companions = new QHBoxLayout;
-  companions->addWidget(fAddLabel);
-  companions->addWidget(fAddDisplay);
   fLabelColumn->addRow(QStringLiteral("Text"), fText);
   fLabelColumn->addRow(QStringLiteral("Size"), textStyle);
   fLabelColumn->addRow(QStringLiteral("Shows"), fTarget);
   fLabelColumn->addRow(QStringLiteral("Font"), fFont);
   fLabelColumn->addRow(QStringLiteral("Color"), fColor);
-  fLabelColumn->addRow(companions);
 
-  auto actions = new QVBoxLayout;
-  actions->addWidget(fDelete);
-  actions->addStretch();
-  columns->addLayout(actions);
+  // Add a label / display for this element
+  QFormLayout *more = section(QStringLiteral("Label && Display"), &fGroupAdd);
+  fAddLabel = new QPushButton(QStringLiteral("Label"));
+  fAddLabel->setToolTip(QStringLiteral("Static text under the element, drawn on the panel"));
+  fAddDisplay = new QPushButton(QStringLiteral("Value Display"));
+  fAddDisplay->setToolTip(QStringLiteral("A display that shows the element's current value (custom display)"));
+  auto addHint = new QLabel(QStringLiteral("Add a text label under this element, or a display that shows its value in Reason."));
+  addHint->setWordWrap(true);
+  more->addRow(addHint);
+  auto addButtons = new QHBoxLayout;
+  addButtons->addWidget(fAddLabel);
+  addButtons->addWidget(fAddDisplay);
+  addButtons->addStretch();
+  more->addRow(addButtons);
+
+  // Problems: everything that stops the project from being generated
+  auto problems = section(QStringLiteral("Problems"), &fGroupProblems);
+  problems->addRow(fElementErrors);
+  fElementErrors->setTextFormat(Qt::RichText);
+  fElementErrors->setWordWrap(true);
+  left->addStretch(1);
+  fGroupElement->setFixedWidth(330);
+  fGroupProblems->setFixedWidth(330);
+
+  auto scroll = new QScrollArea;
+  scroll->setWidget(content);
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  auto propsLayout = new QVBoxLayout(fProps);
+  propsLayout->setContentsMargins(0, 0, 0, 0);
+  propsLayout->addWidget(scroll);
 
   // the properties pane is shown by the window (in a side dock), the panel takes all the room here
   v->addWidget(fView, 1);
@@ -537,6 +685,84 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
       edit([c](Element &el) { el.color = c.name(); }, QStringLiteral("Change Text Color"));
   });
   connect(fAddLabel, &QPushButton::clicked, this, [this] { addCompanion(false); });
+
+  // value and widget settings
+  auto onText = [this](QLineEdit *w, auto setter, const QString &what) {
+    connect(w, &QLineEdit::editingFinished, this, [this, w, setter, what] {
+      if(fUpdating)
+        return;
+      const QString t = w->text().trimmed();
+      edit([&](Element &e) { setter(e, t); }, what);
+    });
+  };
+  onText(fUiName, [](Element &e, const QString &t) { e.uiName = t; }, QStringLiteral("Rename in Reason"));
+  onText(fUnit, [](Element &e, const QString &t) { e.unit = t; }, QStringLiteral("Change Unit"));
+  onText(fTooltipText, [](Element &e, const QString &t) { e.tooltipTemplate = t; }, QStringLiteral("Change Tooltip"));
+  onText(fStepNames, [](Element &e, const QString &t) {
+    QStringList names;
+    if(!t.isEmpty())
+      for(const auto &n: t.split(u','))
+        names << n.trimmed();
+    e.stepNames = names;
+    // naming the steps sets their number
+    if(!names.isEmpty() && e.steps < 2)
+      e.steps = int(names.size());
+  }, QStringLiteral("Rename Steps"));
+  auto onSpin = [this](QSpinBox *w, auto setter, const QString &what) {
+    connect(w, &QSpinBox::valueChanged, this, [this, setter, what](int v) {
+      if(!fUpdating)
+        edit([&](Element &e) { setter(e, v); }, what);
+    });
+  };
+  onSpin(fSteps, [](Element &e, int v) {
+    e.steps = v;
+    if(v < 2)
+      e.stepNames.clear();
+    e.defaultValue.reset();
+  }, QStringLiteral("Change Steps"));
+  onSpin(fDecimals, [](Element &e, int v) { e.decimals = v; }, QStringLiteral("Change Decimals"));
+  onSpin(fInset1, [](Element &e, int v) { e.inset1 = v; }, QStringLiteral("Change Handle"));
+  onSpin(fInset2, [](Element &e, int v) { e.inset2 = v; }, QStringLiteral("Change Handle"));
+  onSpin(fHandleSize, [](Element &e, int v) { e.handleSize = v; }, QStringLiteral("Change Handle"));
+  auto onDouble = [this](QDoubleSpinBox *w, auto setter, const QString &what) {
+    connect(w, &QDoubleSpinBox::valueChanged, this, [this, setter, what](double v) {
+      if(!fUpdating)
+        edit([&](Element &e) { setter(e, v); }, what);
+    });
+  };
+  onDouble(fMin, [](Element &e, double v) { e.minValue = v; }, QStringLiteral("Change Range"));
+  onDouble(fMax, [](Element &e, double v) { e.maxValue = v; }, QStringLiteral("Change Range"));
+  onDouble(fDefault, [](Element &e, double v) { e.defaultValue = v; }, QStringLiteral("Change Default"));
+  auto onCombo = [this](QComboBox *w, auto setter, const QString &what) {
+    connect(w, &QComboBox::activated, this, [this, w, setter, what] {
+      const QString data = w->currentData().toString();
+      const int index = w->currentIndex();
+      edit([&](Element &e) { setter(e, data, index); }, what);
+    });
+  };
+  onCombo(fUiType, [](Element &e, const QString &d, int) {
+    e.uiType = d;
+    e.defaultValue.reset();
+  }, QStringLiteral("Change Display"));
+  onCombo(fPersistence, [](Element &e, const QString &d, int) { e.persistence = d; }, QStringLiteral("Change Saved With"));
+  onCombo(fDefaultOnOff, [](Element &e, const QString &, int i) {
+    if(i == 0)
+      e.defaultValue.reset();
+    else
+      e.defaultValue = 1;
+  }, QStringLiteral("Change Default"));
+  onCombo(fTooltipPos, [](Element &e, const QString &d, int) { e.tooltipPosition = d; }, QStringLiteral("Change Tooltip"));
+  onCombo(fOrientation, [](Element &e, const QString &d, int) { e.orientation = d; }, QStringLiteral("Change Orientation"));
+  onCombo(fBlend, [](Element &e, const QString &d, int) { e.blendMode = d; }, QStringLiteral("Change Blend Mode"));
+  auto onCheck = [this](QCheckBox *w, auto setter, const QString &what) {
+    connect(w, &QCheckBox::toggled, this, [this, setter, what](bool on) {
+      if(!fUpdating)
+        edit([&](Element &e) { setter(e, on); }, what);
+    });
+  };
+  onCheck(fRemoteBox, [](Element &e, bool on) { e.showRemoteBox = on; }, QStringLiteral("Change Remote Box"));
+  onCheck(fAutomationRect, [](Element &e, bool on) { e.showAutomationRect = on; }, QStringLiteral("Change Automation Outline"));
+  onCheck(fInverted, [](Element &e, bool on) { e.inverted = on; }, QStringLiteral("Change Inverted"));
   connect(fAddDisplay, &QPushButton::clicked, this, [this] { addCompanion(true); });
   connect(fType, &QComboBox::activated, this, [this] {
     const auto t = ElementType(fType->currentData().toInt());
@@ -1009,7 +1235,8 @@ void PanelEditor::updateLabelColumn(const Element *e)
   fLabelColumn->setRowVisible(fTarget, readout);
   fLabelColumn->setRowVisible(fFont, readout);
   fLabelColumn->setRowVisible(fColor, label || readout);
-  fAddLabel->setVisible(e && canHaveLabel(e->type));
+  showSection(fGroupText, label || readout);
+  showSection(fGroupAdd, e && canHaveLabel(e->type));
   fAddDisplay->setVisible(e && hasProperty(e->type));
   if(!e)
     return;
@@ -1055,6 +1282,7 @@ void PanelEditor::updateProperties()
                                                    fFromLibrary, fFromFile, fDefaultImage, fDelete})
     w->setEnabled(on);
   updateLabelColumn(on ? &fElements[i] : nullptr);
+  updateSettings(on ? &fElements[i] : nullptr);
   if(!on)
   {
     fName->clear();
@@ -1098,12 +1326,155 @@ void PanelEditor::updateProperties()
     for(auto b: {fFromLibrary, fFromFile, fDefaultImage})
       b->setEnabled(false);
   }
+  fUpdating = false;
+}
+
+void PanelEditor::showSection(QGroupBox *box, bool on)
+{
+  if(auto page = qobject_cast<QWidget *>(box->property("tabPage").value<QObject *>()))
+    fTabs->setTabVisible(fTabs->indexOf(page), on);
+  else
+    box->setVisible(on);
+}
+
+void PanelEditor::updateSettings(const Element *e)
+{
+  const bool property = e && hasProperty(e->type);
+  const bool number = e && isNumber(e->type);
+  const bool stepped = number && e->steps >= 2;
+  const bool linear = number && !stepped && e->uiType == QStringLiteral("linear");
+  const bool decoration = e && (e->type == ElementType::decal || e->type == ElementType::label);
+  const bool slider = e && e->type == ElementType::slider;
+  showSection(fGroupValue, property);
+  showSection(fGroupWidget, property || decoration);
+  fUiName->setEnabled(e && (property || isSocket(e->type)));
+  showSection(fGroupImage, e && e->type != ElementType::label);
+  fGroupProblems->setVisible(e != nullptr);
+
+  // which rows apply to this element
+  fValueForm->setRowVisible(fSteps, number);
+  fValueForm->setRowVisible(fStepNames, stepped);
+  fValueForm->setRowVisible(fUiType, number && !stepped);
+  fValueForm->setRowVisible(2 + 1, linear);  // range
+  fValueForm->setRowVisible(fUnit, linear);
+  fValueForm->setRowVisible(fDecimals, number && !stepped);
+  fValueForm->setRowVisible(fDefault, number);
+  fValueForm->setRowVisible(fDefaultOnOff, property && !number);
+  fWidgetForm->setRowVisible(fTooltipPos, property);
+  fWidgetForm->setRowVisible(fTooltipText, property);
+  fWidgetForm->setRowVisible(2, property);  // remote / automation
+  fWidgetForm->setRowVisible(fOrientation, slider);
+  fWidgetForm->setRowVisible(fInverted, slider);
+  fWidgetForm->setRowVisible(5, slider);  // handle
+  fWidgetForm->setRowVisible(fBlend, decoration);
+
+  // every field back to normal, then the problems marked
+  const QList<QWidget *> fields{fName, fUiName, fSteps, fStepNames, fUiType, fMin, fMax, fUnit, fDecimals, fDefault,
+                                fDefaultOnOff, fPersistence, fTooltipPos, fTooltipText, fOrientation, fInset1, fInset2,
+                                fHandleSize, fBlend, fTarget, fFont, fX, fY, fW, fH};
+  for(auto w: fields)
+  {
+    w->setStyleSheet(QString());
+    w->setProperty("problem", QVariant());
+  }
+  if(!e)
+  {
+    fElementErrors->clear();
+    return;
+  }
+
+  fUiName->setText(e->uiName);
+  fSteps->setValue(e->steps);
+  fStepNames->setText(e->stepNames.join(QStringLiteral(", ")));
+  fUiType->setCurrentIndex(qMax(0, fUiType->findData(e->uiType == QStringLiteral("linear") ? QStringLiteral("linear") : QString())));
+  fMin->setValue(e->minValue);
+  fMax->setValue(e->maxValue);
+  fUnit->setText(e->unit);
+  fDecimals->setValue(e->decimals);
+  // the default, in the units Reason shows (what is generated when none was typed)
+  if(stepped)
+  {
+    fDefault->setDecimals(0);
+    fDefault->setSuffix(QString());
+    fDefault->setPrefix(QStringLiteral("step "));
+    fDefault->setValue(e->defaultValue.value_or(0));
+  }
+  else if(linear)
+  {
+    fDefault->setDecimals(qMax(0, e->decimals));
+    fDefault->setPrefix(QString());
+    fDefault->setSuffix(e->unit.isEmpty() ? QString() : QStringLiteral(" ") + e->unit);
+    fDefault->setValue(e->defaultValue.value_or(e->minValue + (e->maxValue - e->minValue) / 2));
+  }
+  else
+  {
+    fDefault->setDecimals(qMax(0, e->decimals));
+    fDefault->setPrefix(QString());
+    fDefault->setSuffix(QStringLiteral(" %"));
+    fDefault->setValue(e->defaultValue.value_or(50));
+  }
+  fDefaultOnOff->setCurrentIndex(e->defaultValue.value_or(0) != 0 ? 1 : 0);
+  fPersistence->setCurrentIndex(qMax(0, fPersistence->findData(e->persistence == QStringLiteral("patch") ? QString() : e->persistence)));
+  fTooltipPos->setCurrentIndex(qMax(0, fTooltipPos->findData(e->tooltipPosition)));
+  fTooltipText->setText(e->tooltipTemplate);
+  fRemoteBox->setChecked(e->showRemoteBox);
+  fAutomationRect->setChecked(e->showAutomationRect);
+  fOrientation->setCurrentIndex(qMax(0, fOrientation->findData(e->orientation == QStringLiteral("vertical") ? QString() : e->orientation)));
+  fInverted->setChecked(e->inverted);
+  fInset1->setValue(e->inset1);
+  fInset2->setValue(e->inset2);
+  fHandleSize->setValue(e->handleSize);
+  fBlend->setCurrentIndex(qMax(0, fBlend->findData(e->blendMode == QStringLiteral("normal") ? QString() : e->blendMode)));
+
+  // problems: marked on their field, listed in Problems
+  const QHash<QString, QWidget *> byField{
+    {QStringLiteral("uiName"), fUiName},       {QStringLiteral("steps"), fSteps},
+    {QStringLiteral("stepNames"), fStepNames}, {QStringLiteral("uiType"), fUiType},
+    {QStringLiteral("maxValue"), fMax},        {QStringLiteral("unit"), fUnit},
+    {QStringLiteral("decimals"), fDecimals},   {QStringLiteral("defaultValue"), number ? static_cast<QWidget *>(fDefault) : fDefaultOnOff},
+    {QStringLiteral("persistence"), fPersistence}, {QStringLiteral("tooltipPosition"), fTooltipPos},
+    {QStringLiteral("tooltipTemplate"), fTooltipText}, {QStringLiteral("orientation"), fOrientation},
+    {QStringLiteral("handleSize"), fHandleSize}, {QStringLiteral("blendMode"), fBlend}};
+  const QString mark = QStringLiteral("border: 2px solid #c0392b; border-radius: 3px;");
+  for(const auto &[field, message]: settingsProblems(*e))
+    if(auto w = byField.value(field))
+    {
+      w->setStyleSheet(mark);
+      w->setToolTip(message);
+    }
   QStringList mine;
   for(const auto &err: fErrors)
-    if(err.startsWith(e.name + QStringLiteral(":")))
-      mine << err.mid(e.name.size() + 2);
-  fElementErrors->setText(mine.join(u'\n'));
-  fUpdating = false;
+    if(err.startsWith(e->name + QStringLiteral(":")))
+    {
+      const QString msg = err.mid(e->name.size() + 2);
+      mine << msg.toHtmlEscaped();
+      // the rest, by what they are about
+      if(msg.contains(QStringLiteral("name")) && !msg.contains(QStringLiteral("shown in Reason")))
+        fName->setStyleSheet(mark);
+      if(msg.contains(QStringLiteral("does not fit")))
+        for(auto w: {fX, fY})
+          w->setStyleSheet(mark);
+      if(msg.contains(QStringLiteral("size")) && msg.contains(QStringLiteral("not valid")))
+        for(auto w: {fW, fH})
+          w->setStyleSheet(mark);
+      if(e->type == ElementType::readout && (msg.contains(QStringLiteral("value it displays")) || msg.contains(QStringLiteral("is not a knob"))))
+        fTarget->setStyleSheet(mark);
+      if(msg.contains(QStringLiteral("font")))
+        fFont->setStyleSheet(mark);
+    }
+  // a tab with a marked field says so
+  for(int t = 0; t < fTabs->count(); t++)
+  {
+    QString title = fTabs->tabText(t);
+    title.remove(QStringLiteral(" ⚠"));
+    bool marked = false;
+    for(auto w: fTabs->widget(t)->findChildren<QWidget *>())
+      marked |= !w->styleSheet().isEmpty() && w->isVisibleTo(fTabs->widget(t));
+    fTabs->setTabText(t, marked ? title + QStringLiteral(" ⚠") : title);
+  }
+  fGroupProblems->setTitle(mine.isEmpty() ? QStringLiteral("Problems") : QStringLiteral("Problems (%1)").arg(mine.size()));
+  fElementErrors->setText(mine.isEmpty() ? QStringLiteral("<span style='color: #2e7d32;'>✓ No problems</span>")
+                                         : QStringLiteral("<span style='color: #c0392b;'>• %1</span>").arg(mine.join(QStringLiteral("<br>• "))));
 }
 
 void PanelEditor::apply(const QList<Element> &elements, const QString &description, int mergeId)

@@ -265,6 +265,15 @@ void Generator::buildElements()
       error(QStringLiteral("sockets go on the back panel."));
       continue;
     }
+    {
+      const auto problems = settingsProblems(e);
+      if(!problems.isEmpty())
+      {
+        for(const auto &pr: problems)
+          error(pr.second);
+        continue;
+      }
+    }
     if(e.type == ElementType::readout)
     {
       const auto it = std::find_if(fInfo.elements.begin(), fInfo.elements.end(),
@@ -397,7 +406,12 @@ void Generator::buildElements()
 
     if(e.type == ElementType::decal || e.type == ElementType::label)
     {
-      prop.widgets << Widget{e.panel, e.name, key, e.x, e.y, QString(), frames};
+      // a blend mode needs a static_decoration widget; otherwise the image is only in device_2D.lua
+      const QString hd = e.blendMode.isEmpty() ? QString()
+                         : QStringLiteral("--- %1 | static_decoration\n%2_widgets[#%2_widgets + 1] = jbox.static_decoration {\n"
+                                          "  graphics = {\n    node = \"%1\",\n  },\n  blend_mode = \"%3\"\n}")
+                             .arg(e.name, ps, e.blendMode);
+      prop.widgets << Widget{e.panel, e.name, key, e.x, e.y, hd, frames};
       fProps << prop;
       continue;
     }
@@ -408,17 +422,60 @@ void Generator::buildElements()
     {
       case ElementType::knob:
       case ElementType::slider:
-        prop.motherboard = QStringLiteral("-- %1 (%2)\ndocumentOwnerProperties[\"%1\"] = jbox.number {\n  default = 0.5,\n"
-                                          "  %3,\n  ui_type = jbox.ui_percent({ decimals = 0 })\n}")
-                             .arg(e.name, toString(e.type), uiName);
+      {
+        // default (raw 0-1, or the step index), then steps, persistence, the name and how Reason shows the value
+        QString def, uiType, extra;
+        if(e.steps >= 2)
+        {
+          def = QString::number(int(e.defaultValue.value_or(0)));
+          extra = QStringLiteral("  steps = %1,\n").arg(e.steps);
+          QStringList items;
+          for(int i = 0; i < e.steps; i++)
+          {
+            const QString textKey = QStringLiteral("%1 step %2").arg(e.name).arg(i + 1);
+            items << QStringLiteral("jbox.ui_text(\"%1\")").arg(textKey);
+            prop.texts << qMakePair(textKey, e.stepNames.value(i, QString::number(i + 1)).trimmed());
+          }
+          uiType = QStringLiteral("jbox.ui_selector({ %1 })").arg(items.join(QStringLiteral(", ")));
+        }
+        else if(e.uiType == QStringLiteral("linear"))
+        {
+          const double raw = e.defaultValue ? (*e.defaultValue - e.minValue) / (e.maxValue - e.minValue) : 0.5;
+          def = QString::number(raw, 'g', 10);
+          const QString textKey = e.name + QStringLiteral(" unit");
+          uiType = QStringLiteral("jbox.ui_linear({ min = %1, max = %2, units = { { decimals = %3, unit = { template = "
+                                  "jbox.ui_text(\"%4\") } } } })")
+                     .arg(QString::number(e.minValue, 'g', 10), QString::number(e.maxValue, 'g', 10))
+                     .arg(e.decimals)
+                     .arg(textKey);
+          prop.texts << qMakePair(textKey, e.unit.trimmed().isEmpty() ? QStringLiteral("^0") : QStringLiteral("^0 ") + e.unit.trimmed());
+        }
+        else
+        {
+          def = QString::number(e.defaultValue.value_or(50) / 100.0, 'g', 10);
+          uiType = QStringLiteral("jbox.ui_percent({ decimals = %1 })").arg(e.decimals);
+        }
+        if(!e.persistence.isEmpty() && e.persistence != QStringLiteral("patch"))
+          extra += QStringLiteral("  persistence = \"%1\",\n").arg(e.persistence);
+        prop.motherboard = QStringLiteral("-- %1 (%2)\ndocumentOwnerProperties[\"%1\"] = jbox.number {\n  default = %4,\n%5"
+                                          "  %3,\n  ui_type = %6\n}")
+                             .arg(e.name, toString(e.type), uiName, def, extra, uiType);
         widget = e.type == ElementType::knob ? QStringLiteral("analog_knob") : QStringLiteral("sequence_fader");
         break;
+      }
       case ElementType::toggle_button:
       case ElementType::momentary_button:
-        prop.motherboard = QStringLiteral("-- %1 (%2)\ndocumentOwnerProperties[\"%1\"] = jbox.boolean {\n  default = false,\n%4"
+      {
+        // momentary buttons are not saved unless asked
+        const QString persistence = !e.persistence.isEmpty() ? e.persistence
+                                    : e.type == ElementType::momentary_button ? QStringLiteral("none") : QString();
+        prop.motherboard = QStringLiteral("-- %1 (%2)\ndocumentOwnerProperties[\"%1\"] = jbox.boolean {\n  default = %5,\n%4"
                                           "  %3,\n  ui_type = jbox.ui_selector({ jbox.UI_TEXT_OFF, jbox.UI_TEXT_ON })\n}")
                              .arg(e.name, toString(e.type), uiName,
-                                  e.type == ElementType::momentary_button ? QStringLiteral("  persistence = \"none\",\n") : QString());
+                                  persistence.isEmpty() || persistence == QStringLiteral("patch")
+                                    ? QString() : QStringLiteral("  persistence = \"%1\",\n").arg(persistence),
+                                  e.defaultValue.value_or(0) != 0 ? QStringLiteral("true") : QStringLiteral("false"));
+      }
         widget = toString(e.type);
         break;
       case ElementType::cv_input:
@@ -445,12 +502,41 @@ void Generator::buildElements()
     else
       prop.rtInputs << mbPath + QStringLiteral("/connected");
 
+    // widget options (as in RE Edit), written only when they differ from Reason's defaults
+    QStringList options{binding};
+    if(e.type == ElementType::slider)
+    {
+      if(!e.orientation.isEmpty())
+        options << QStringLiteral("orientation = \"%1\"").arg(e.orientation);
+      if(e.inverted)
+        options << QStringLiteral("inverted = true");
+      if(e.inset1 > 0)
+        options << QStringLiteral("inset1 = %1").arg(e.inset1);
+      if(e.inset2 > 0)
+        options << QStringLiteral("inset2 = %1").arg(e.inset2);
+      if(e.handleSize > 0)
+        options << QStringLiteral("handle_size = %1").arg(e.handleSize);
+    }
+    if(hasProperty(e.type))
+    {
+      if(!e.tooltipPosition.isEmpty())
+        options << QStringLiteral("tooltip_position = \"%1\"").arg(e.tooltipPosition);
+      if(!e.tooltipTemplate.isEmpty())
+      {
+        options << QStringLiteral("tooltip_template = jbox.ui_text(\"%1 tooltip\")").arg(e.name);
+        prop.texts << qMakePair(e.name + QStringLiteral(" tooltip"), e.tooltipTemplate);
+      }
+      if(!e.showRemoteBox)
+        options << QStringLiteral("show_remote_box = false");
+      if(!e.showAutomationRect)
+        options << QStringLiteral("show_automation_rect = false");
+    }
     prop.widgets << Widget{e.panel, e.name, key, e.x, e.y,
                            QStringLiteral("--- %1 | %2\n%3_widgets[#%3_widgets + 1] = jbox.%2 {\n"
                                           "  graphics = {\n    node = \"%1\",\n  },\n  %4\n}")
-                             .arg(e.name, widget, ps, binding),
+                             .arg(e.name, widget, ps, options.join(QStringLiteral(",\n  "))),
                            frames};
-    prop.texts << qMakePair(e.name + QStringLiteral(" ui_name"), e.name);
+    prop.texts.prepend(qMakePair(e.name + QStringLiteral(" ui_name"), e.uiName.trimmed().isEmpty() ? e.name : e.uiName.trimmed()));
     fProps << prop;
 
     if(e.type == ElementType::audio_input || e.type == ElementType::audio_output)

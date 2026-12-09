@@ -11,6 +11,9 @@
 
 class QCheckBox;
 class QComboBox;
+class QTabWidget;
+class QDoubleSpinBox;
+class QGroupBox;
 class QFormLayout;
 class QGraphicsLineItem;
 class QGraphicsPixmapItem;
@@ -137,6 +140,29 @@ private:
   QPushButton *fAddLabel{};
   QPushButton *fAddDisplay{};
   QCheckBox *fAutoLabel{};
+  QGroupBox *fGroupElement{}, *fGroupGeometry{}, *fGroupImage{}, *fGroupValue{}, *fGroupWidget{}, *fGroupText{},
+    *fGroupAdd{}, *fGroupProblems{};
+  QFormLayout *fValueForm{};
+  QFormLayout *fWidgetForm{};
+  QLineEdit *fUiName{};
+  QSpinBox *fSteps{};
+  QLineEdit *fStepNames{};
+  QComboBox *fUiType{};
+  QDoubleSpinBox *fMin{}, *fMax{}, *fDefault{};
+  QLineEdit *fUnit{};
+  QSpinBox *fDecimals{};
+  QComboBox *fDefaultOnOff{};
+  QComboBox *fPersistence{};
+  QComboBox *fTooltipPos{};
+  QLineEdit *fTooltipText{};
+  QCheckBox *fRemoteBox{}, *fAutomationRect{};
+  QComboBox *fOrientation{};
+  QCheckBox *fInverted{};
+  QSpinBox *fInset1{}, *fInset2{}, *fHandleSize{};
+  QComboBox *fBlend{};
+  void updateSettings(const Element *e);
+  void showSection(QGroupBox *box, bool on);
+  QTabWidget *fTabs{};
   bool fUpdating = false;
 };
 

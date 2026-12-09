@@ -373,6 +373,98 @@ private slots:
       QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
   }
 
+  // Property and widget settings (as in RE Edit): written only when set, checked before generating
+  void elementsSettings()
+  {
+    REInfo info = testInfo(DeviceType::studio_fx, 1);
+    info.shortName = QStringLiteral("SetDev");
+    info.productId = QStringLiteral("com.acmeaudio.SetDev");
+    Element mode{ElementType::knob, QStringLiteral("Mode"), Panel::front, 300, 40, QString()};
+    mode.uiName = QStringLiteral("Filter Mode");
+    mode.steps = 3;
+    mode.stepNames = QStringList{QStringLiteral("LP"), QStringLiteral("BP"), QStringLiteral("HP")};
+    mode.defaultValue = 1;
+    mode.persistence = QStringLiteral("song");
+    mode.tooltipPosition = QStringLiteral("top");
+    mode.tooltipTemplate = QStringLiteral("^0");
+    mode.showRemoteBox = false;
+    Element cutoff{ElementType::slider, QStringLiteral("Cutoff"), Panel::front, 600, 20, QString()};
+    cutoff.uiType = QStringLiteral("linear");
+    cutoff.minValue = 20;
+    cutoff.maxValue = 20000;
+    cutoff.unit = QStringLiteral("Hz");
+    cutoff.defaultValue = 10010;
+    cutoff.orientation = QStringLiteral("horizontal");
+    cutoff.inverted = true;
+    cutoff.handleSize = 30;
+    Element on{ElementType::toggle_button, QStringLiteral("On"), Panel::front, 1500, 40, QString()};
+    on.defaultValue = 1;
+    on.showAutomationRect = false;
+    Element logo{ElementType::decal, QStringLiteral("Logo"), Panel::front, 2000, 40, QString()};
+    logo.blendMode = QStringLiteral("luminance");
+    info.elements << mode << cutoff << on << logo;
+
+    Generator gen(info);
+    QVERIFY2(gen.elementErrors().isEmpty(), qPrintable(gen.elementErrors().join(u'\n')));
+    const auto files = gen.generateFiles();
+    QMap<QString, QString> byPath;
+    for(const auto &f: files)
+      byPath.insert(f.path, QString::fromUtf8(f.content));
+    const QString mb = byPath.value(QStringLiteral("motherboard_def.lua"));
+    const QString hd = byPath.value(QStringLiteral("GUI2D/hdgui_2D.lua"));
+    const QString tx = byPath.value(QStringLiteral("Resources/English/texts.lua"));
+    QVERIFY2(mb.contains(QStringLiteral("documentOwnerProperties[\"Mode\"] = jbox.number {\n  default = 1,\n  steps = 3,\n"
+                                        "  persistence = \"song\",\n  ui_name = jbox.ui_text(\"Mode ui_name\"),\n"
+                                        "  ui_type = jbox.ui_selector({ jbox.ui_text(\"Mode step 1\"), jbox.ui_text(\"Mode step 2\"), "
+                                        "jbox.ui_text(\"Mode step 3\") })\n}")),
+             qPrintable(mb));
+    QVERIFY2(mb.contains(QStringLiteral("documentOwnerProperties[\"Cutoff\"] = jbox.number {\n  default = 0.5,\n"
+                                        "  ui_name = jbox.ui_text(\"Cutoff ui_name\"),\n"
+                                        "  ui_type = jbox.ui_linear({ min = 20, max = 20000, units = { { decimals = 0, unit = "
+                                        "{ template = jbox.ui_text(\"Cutoff unit\") } } } })\n}")),
+             qPrintable(mb));
+    QVERIFY(mb.contains(QStringLiteral("documentOwnerProperties[\"On\"] = jbox.boolean {\n  default = true,\n")));
+    QVERIFY2(hd.contains(QStringLiteral("  value = \"/custom_properties/Mode\",\n  tooltip_position = \"top\",\n"
+                                        "  tooltip_template = jbox.ui_text(\"Mode tooltip\"),\n  show_remote_box = false\n}")),
+             qPrintable(hd));
+    QVERIFY(hd.contains(QStringLiteral("  value = \"/custom_properties/Cutoff\",\n  orientation = \"horizontal\",\n"
+                                       "  inverted = true,\n  handle_size = 30\n}")));
+    QVERIFY(hd.contains(QStringLiteral("  value = \"/custom_properties/On\",\n  show_automation_rect = false\n}")));
+    QVERIFY(hd.contains(QStringLiteral("jbox.static_decoration {\n  graphics = {\n    node = \"Logo\",\n  },\n  blend_mode = \"luminance\"\n}")));
+    QVERIFY(tx.contains(QStringLiteral("[\"Mode ui_name\"] = \"Filter Mode\"")));
+    QVERIFY(tx.contains(QStringLiteral("[\"Mode step 2\"] = \"BP\"")));
+    QVERIFY(tx.contains(QStringLiteral("[\"Cutoff unit\"] = \"^0 Hz\"")));
+    QVERIFY(tx.contains(QStringLiteral("[\"Mode tooltip\"] = \"^0\"")));
+
+    // round trip
+    QTemporaryDir dir;
+    const QString root = dir.filePath(gen.rootName());
+    QCOMPARE(updateFolder(root, files, {}, projectFileContent(info, gen, files)).error, QString());
+    auto opened = openProject(root, nullptr);
+    QVERIFY(opened);
+    for(int i = 0; i < info.elements.size(); i++)
+      QVERIFY2(opened->info.elements[i] == info.elements[i], qPrintable(info.elements[i].name));
+
+    // checks
+    auto problem = [&](const std::function<void(Element &)> &change, int index, const QString &expected) {
+      REInfo bad = info;
+      change(bad.elements[index]);
+      const QString errors = Generator(bad).elementErrors().join(u' ');
+      return errors.contains(expected) ? QString() : QStringLiteral("expected '%1' in '%2'").arg(expected, errors);
+    };
+    QCOMPARE(problem([](Element &e) { e.defaultValue = 5; }, 0, QStringLiteral("default step must be 0 to 2")), QString());
+    QCOMPARE(problem([](Element &e) { e.stepNames.removeLast(); }, 0, QStringLiteral("2 step names for 3 steps")), QString());
+    QCOMPARE(problem([](Element &e) { e.steps = 1; }, 0, QStringLiteral("steps must be 0")), QString());
+    QCOMPARE(problem([](Element &e) { e.maxValue = 10; }, 1, QStringLiteral("maximum must be more")), QString());
+    QCOMPARE(problem([](Element &e) { e.defaultValue = 1; }, 1, QStringLiteral("outside 20 to 20000")), QString());
+    QCOMPARE(problem([](Element &e) { e.uiName = QStringLiteral("a \"b\""); }, 2, QStringLiteral("quotes")), QString());
+    QCOMPARE(problem([](Element &e) { e.defaultValue = 0.5; }, 2, QStringLiteral("off (0) or on (1)")), QString());
+
+    const QByteArray dump = qgetenv("RECREATE_DUMP_DIR");
+    if(!dump.isEmpty())
+      QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
+  }
+
   void elementsResized()
   {
     REInfo info = testInfo(DeviceType::studio_fx, 1);

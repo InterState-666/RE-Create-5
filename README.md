@@ -63,8 +63,8 @@ after changing the names, type or size.
 
 ## Panel editor
 
-The window is laid out around the editor: the panel in the middle, the selected element and the device form on the
-left, the Media Library on the right (all docks can be moved, closed from the View menu, and the layout is
+The window is laid out around the editor: the panel in the middle, the selected element under it, the device form
+on the left, the Media Library on the right (all docks can be moved, closed from the View menu, and the layout is
 remembered). The **Panels** tab is an editor: pick a panel (front, back, folded), drag images from the Media Library onto it
 (or double-click them, or use **Add Element**), move elements with the mouse or the arrow keys (Shift: 10 grid
 steps), snap to a grid, select several with a rubber band, and edit the selected element in the Element panel (name, type,
@@ -81,6 +81,39 @@ library. Sockets and backgrounds keep their size, because Reason draws them at a
 middles or bottom edges, or spreads three or more evenly (Distribute Horizontally / Vertically). With one element
 selected it aligns to the panel. While dragging an element, magenta guides appear when its edges or center line up
 with another element's edges or center, or with the middle of the panel, and it snaps to them.
+
+## Element settings
+
+The **Element** panel sits under the editor. On the left: the element's name, the name Reason shows for it
+("Shown as", written to `texts.lua`), its type and panel, and **Problems**, which lists everything that would stop
+the project from being generated (each problem is also outlined in red on its field, and its tab gets a ⚠). On the
+right, one tab per kind of setting, only those that apply to the element:
+
+- **Position & Size**: X, Y, width and height, lock proportions, original size.
+- **Image**: the image (from the library, a file, or the default).
+- **Value** (knobs, sliders, buttons; the property in `motherboard_def.lua`): continuous or stepped (2 to 128
+  steps, with a name for each), shown as a percentage or as a range with a unit (for example -24 to 12 dB), the
+  number of decimals, the default value in those units (on or off for buttons), and whether the value is saved with
+  the patch, the song only, or not at all.
+- **Widget** (the widget in `hdgui_2D.lua`, the same settings as RE Edit): tooltip position and text (`^0` is the
+  value), remote box and automation outline; for sliders the orientation, inverted, and the handle insets and size;
+  for decals and labels the blend mode (normal or luminance).
+- **Text** (labels and value displays) and **Label & Display** (adds a label or a value display for the element).
+
+Settings are written only when they differ from Reason's defaults, so an element you have not changed gives the
+same files as before.
+
+## Labels and value displays
+
+A **Label** is static text: it is drawn into an image (font size, bold, color) and placed on the panel like a decal,
+the way panel labels are usually drawn onto the panel graphics. With **Label new elements** on (toolbar), every
+knob, button, slider and socket you add gets a label under it, named after it; **Label & Display > Label** adds one
+later.
+
+A **Value display** shows text that changes: the current value of a knob, slider or button, through a
+`jbox.custom_display` widget. RE Create writes the widget in `hdgui_2D.lua`, a display background image, and a draw
+function in `display.lua` (the SDK loads it from the project root) that draws the value with
+`jbox_display.value_as_string` in the font and color you choose. Edit the function to draw anything else.
 
 ## Build sheet
 
