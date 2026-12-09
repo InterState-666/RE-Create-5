@@ -8,6 +8,7 @@
 #include "BuildSheetWidget.h"
 #include <QUndoCommand>
 
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDockWidget>
@@ -152,6 +153,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   for(int u = limits::minU; u <= limits::maxU; u++)
     fSize->addItem(QStringLiteral("%1U").arg(u), u);
   form->addRow(QStringLiteral("Device Size"), withDesc(fSize, QStringLiteral("Height of the device in rack units.")));
+
+  fLabelJacks = new QCheckBox(QStringLiteral("Label the back panel jacks"));
+  fLabelJacks->setChecked(QSettings().value(QStringLiteral("labelJacks"), true).toBool());
+  form->addRow(withDesc(fLabelJacks, QStringLiteral("Puts AUDIO IN / AUDIO OUT and L / R labels next to the jacks the template "
+                                                  "adds, and gives them names in Reason (Main Out Left…) instead of TBD. "
+                                                  "Off: the same files as the Rack Extension web form.")));
+  connect(fLabelJacks, &QCheckBox::toggled, this, [this](bool on) {
+    QSettings().setValue(QStringLiteral("labelJacks"), on);
+    refresh();
+  });
 
   fErrors = new QLabel;
   fErrors->setWordWrap(true);
@@ -368,6 +379,7 @@ REInfo MainWindow::currentInfo() const
   info.version = fVersion;
   info.elements = fElements;
   info.overview = fOverview;
+  info.labelJacks = fLabelJacks->isChecked();
   return info;
 }
 
@@ -617,6 +629,10 @@ void MainWindow::newProject()
   fVersion = QStringLiteral("1.0.0d1");
   fElements.clear();
   fOverview.clear();
+  {
+    QSignalBlocker block(fLabelJacks);
+    fLabelJacks->setChecked(QSettings().value(QStringLiteral("labelJacks"), true).toBool());
+  }
   fProductIdEdited = false;
   fUndo->clear();
   for(auto e: {fLongName, fMediumName, fShortName, fProductId})
@@ -659,6 +675,11 @@ bool MainWindow::openProjectFolder(const QString &folder)
   fVersion = p->info.version;
   fElements = p->info.elements;
   fOverview = p->info.overview;
+  {
+    // projects made before keep their files: labels only when they had them
+    QSignalBlocker block(fLabelJacks);
+    fLabelJacks->setChecked(p->info.labelJacks);
+  }
   fProjectFolder = QFileInfo(folder).absoluteFilePath();
   fProjectHashes = p->hashes;
   if(!p->hasProjectFile)

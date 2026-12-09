@@ -104,6 +104,19 @@ QByteArray Generator::imageBytes(const QString &key) const
   return f.readAll();
 }
 
+// "MainInLeft" -> "Main In Left": the name Reason shows for a template jack
+QString Generator::jackUiName(const QString &node)
+{
+  QString out;
+  for(int i = 0; i < node.size(); i++)
+  {
+    if(i > 0 && node[i].isUpper())
+      out += u' ';
+    out += node[i];
+  }
+  return out;
+}
+
 void Generator::build()
 {
 
@@ -162,11 +175,46 @@ void Generator::build()
                                             "  graphics = {\n    node = \"%1\",\n  },\n  socket = \"%3\"\n}")
                                .arg(s.name, s.type, s.path())};
       prop.rtInputs << s.path() + QStringLiteral("/connected");
-      prop.texts << qMakePair(s.name + QStringLiteral(" ui_name"), QStringLiteral("TBD [%1 ui_name]").arg(s.name));
+      prop.texts << qMakePair(s.name + QStringLiteral(" ui_name"),
+                              fInfo.labelJacks ? jackUiName(s.name) : QStringLiteral("TBD [%1 ui_name]").arg(s.name));
       prop.images << kSocket;
     }
     fProps << prop;
     fRouting << QStringLiteral("jbox.add_stereo_audio_routing_pair {\n  left = \"%1\",\n  right = \"%2\",\n}").arg(l.path(), r.path());
+
+    // labels: L and R over the jacks, the pair's name on their left
+    if(fInfo.labelJacks)
+    {
+      Property labels;
+      auto add = [&](const QString &node, const QString &text, int size, bool bold, auto place) {
+        Element e;
+        e.type = ElementType::label;
+        e.name = node;
+        e.text = text;
+        e.textSize = size;
+        e.font = bold ? QStringLiteral("bold") : QString();
+        const QString path = e.imagePath();
+        const QSize ls = QImageReader(path).size();
+        const QPoint at = place(ls);
+        fImageSources.insert(node, path);
+        labels.widgets << Widget{Panel::back, node, node, at.x(), at.y(), QString(), 1};
+        labels.images << node;
+      };
+      const bool input = l.type == QStringLiteral("input");
+      // L / R once, over the top row (the columns are the same for inputs and outputs; under the bottom row is the
+      // device name)
+      if(input || fInfo.type == DeviceType::instrument)
+        for(const auto &[s, text]: {std::pair{l, QStringLiteral("L")}, std::pair{r, QStringLiteral("R")}})
+          add(s.name + QStringLiteral("Label"), text, 40, true, [&, s = s](QSize ls) {
+            return QPoint(s.x + (sw - ls.width()) / 2, s.y - ls.height() - 5);
+          });
+      const QString group = l.name.startsWith(QStringLiteral("Main")) ? (input ? QStringLiteral("AUDIO IN") : QStringLiteral("AUDIO OUT"))
+                                                                        : jackUiName(l.name).toUpper();
+      add(l.name.left(l.name.size() - 4) + QStringLiteral("Label"), group, 40, true, [&](QSize ls) {
+        return QPoint(l.x - ls.width() - 20, l.y + (sh - ls.height()) / 2);
+      });
+      fProps << labels;
+    }
   };
 
   auto target = [](const std::pair<QString, QString> &p) {

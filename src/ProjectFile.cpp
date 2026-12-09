@@ -16,7 +16,7 @@ constexpr int kFormatVersion = 1;
 
 QJsonObject toJson(const REInfo &info)
 {
-  return QJsonObject{{QStringLiteral("long_name"), info.longName},
+  QJsonObject o{{QStringLiteral("long_name"), info.longName},
                      {QStringLiteral("manufacturer"), info.manufacturer},
                      {QStringLiteral("medium_name"), info.mediumName},
                      {QStringLiteral("short_name"), info.shortName},
@@ -24,6 +24,9 @@ QJsonObject toJson(const REInfo &info)
                      {QStringLiteral("version_number"), info.version},
                      {QStringLiteral("device_type"), toString(info.type)},
                      {QStringLiteral("device_height_ru"), info.sizeInU}};
+  if(info.labelJacks)
+    o.insert(QStringLiteral("label_jacks"), true);
+  return o;
 }
 
 bool writeFile(const QString &path, const QByteArray &content, bool executable)
@@ -154,6 +157,7 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
     p.info.version = info.value(QStringLiteral("version_number")).toString(p.info.version);
     deviceTypeFromString(info.value(QStringLiteral("device_type")).toString(), p.info.type);
     p.info.sizeInU = info.value(QStringLiteral("device_height_ru")).toInt(1);
+    p.info.labelJacks = info.value(QStringLiteral("label_jacks")).toBool(false);
 
     p.info.overview = root.value(QStringLiteral("build_sheet")).toObject().value(QStringLiteral("overview")).toString();
     for(const auto &v: root.value(QStringLiteral("elements")).toArray())

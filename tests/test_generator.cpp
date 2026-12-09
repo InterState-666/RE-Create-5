@@ -475,6 +475,70 @@ private slots:
       QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
   }
 
+  // Labels next to the template's jacks (an option: off gives the web form's files)
+  void jackLabels_data()
+  {
+    QTest::addColumn<int>("type");
+    QTest::newRow("effect") << int(DeviceType::studio_fx);
+    QTest::newRow("instrument") << int(DeviceType::instrument);
+  }
+  void jackLabels()
+  {
+    QFETCH(int, type);
+    REInfo info = testInfo(DeviceType(type), 1);
+    info.shortName = QStringLiteral("JackDev");
+    info.productId = QStringLiteral("com.acmeaudio.JackDev");
+    info.labelJacks = true;
+    Generator gen(info);
+    const auto files = gen.generateFiles();
+    QVERIFY2(gen.errors().isEmpty(), qPrintable(gen.errors().join(u'\n')));
+    QMap<QString, QByteArray> byPath;
+    for(const auto &f: files)
+      byPath.insert(f.path, f.content);
+    const QString d2d = QString::fromUtf8(byPath.value(QStringLiteral("GUI2D/device_2D.lua")));
+    const QString tx = QString::fromUtf8(byPath.value(QStringLiteral("Resources/English/texts.lua")));
+    // L / R over the top row only
+    QStringList labels{QStringLiteral("MainOutLabel")};
+    if(DeviceType(type) == DeviceType::studio_fx)
+      labels << QStringLiteral("MainInLeftLabel") << QStringLiteral("MainInRightLabel") << QStringLiteral("MainInLabel");
+    else
+      labels << QStringLiteral("MainOutLeftLabel") << QStringLiteral("MainOutRightLabel");
+    for(const auto &l: labels)
+    {
+      QVERIFY2(d2d.contains(QStringLiteral("back[\"%1\"] = {").arg(l)), qPrintable(l));
+      QImage img;
+      QVERIFY2(img.loadFromData(byPath.value(QStringLiteral("GUI2D/%1.png").arg(l))), qPrintable(l));
+      QCOMPARE(img.width() % 5, 0);
+      QCOMPARE(img.height() % 5, 0);
+    }
+    QVERIFY(tx.contains(QStringLiteral("[\"MainOutLeft ui_name\"] = \"Main Out Left\"")));
+    QVERIFY(!tx.contains(QStringLiteral("TBD")));
+
+    // the labels are on the panel and clear of the jacks
+    const QImage back = gen.panelPreview(Panel::back, false);
+    QVERIFY(!back.isNull());
+
+    // off: no labels, TBD names (as the web form)
+    info.labelJacks = false;
+    for(const auto &f: Generator(info).generateFiles())
+    {
+      QVERIFY(!f.path.contains(QStringLiteral("Label")));
+      if(f.path == QStringLiteral("Resources/English/texts.lua"))
+        QVERIFY(f.content.contains("TBD"));
+    }
+
+    // remembered in RECreate.json
+    QTemporaryDir dir;
+    info.labelJacks = true;
+    const QString root = dir.filePath(gen.rootName());
+    QCOMPARE(updateFolder(root, files, {}, projectFileContent(info, gen, files)).error, QString());
+    QVERIFY(openProject(root, nullptr)->info.labelJacks);
+
+    const QByteArray dump = qgetenv("RECREATE_DUMP_DIR");
+    if(!dump.isEmpty() && DeviceType(type) == DeviceType::studio_fx)
+      QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
+  }
+
   void elementsResized()
   {
     REInfo info = testInfo(DeviceType::studio_fx, 1);

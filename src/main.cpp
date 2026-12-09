@@ -48,6 +48,7 @@ int main(int argc, char *argv[])
     info.productId = productIdFrom(info.manufacturer, info.shortName);
     info.type = DeviceType::studio_fx;
     info.sizeInU = 2;
+    info.labelJacks = true;
     auto add = [&info](ElementType t, const QString &name, Panel p, int x, int y) { info.elements << Element{t, name, p, x, y, QString()}; };
     add(ElementType::knob, QStringLiteral("Gain"), Panel::front, 400, 200);
     add(ElementType::toggle_button, QStringLiteral("Bypass"), Panel::front, 700, 200);

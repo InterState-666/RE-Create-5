@@ -6,6 +6,7 @@
 #include <QMap>
 #include <memory>
 
+class QCheckBox;
 class QComboBox;
 class QScrollArea;
 class QFormLayout;
@@ -80,6 +81,7 @@ private:
   QLabel *fShortCounter{};
   QComboBox *fType{};
   QComboBox *fSize{};
+  QCheckBox *fLabelJacks{};
   QLabel *fErrors{};
   QPushButton *fSaveZip{};
   QPushButton *fSaveFolder{};

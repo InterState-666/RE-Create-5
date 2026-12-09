@@ -102,4 +102,8 @@ if(RECREATE_LUA)
     COMMAND sh -c "rm -rf settings-out && mkdir settings-out && RECREATE_DUMP_DIR=settings-out \"$<TARGET_FILE:test_generator>\" elementsSettings >/dev/null && \"${RECREATE_LUA}\" \"${CMAKE_CURRENT_SOURCE_DIR}/tests/check_project.lua\" settings-out/com.acmeaudio.SetDev-plugin"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   set_tests_properties(check_settings_lua PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME check_jacks_lua
+    COMMAND sh -c "rm -rf jacks-out && mkdir jacks-out && RECREATE_DUMP_DIR=jacks-out \"$<TARGET_FILE:test_generator>\" jackLabels >/dev/null && \"${RECREATE_LUA}\" \"${CMAKE_CURRENT_SOURCE_DIR}/tests/check_project.lua\" jacks-out/com.acmeaudio.JackDev-plugin"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(check_jacks_lua PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

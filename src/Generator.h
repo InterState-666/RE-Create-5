@@ -94,6 +94,7 @@ private:
   mutable QMap<QString, QByteArray> fResizedPng;
   QByteArray imageBytes(const QString &key) const;
   QStringList fDisplayFunctions;  // display.lua
+  static QString jackUiName(const QString &node);
   QStringList fDeviceMembers, fDeviceInit, fDeviceRender;  // C++ stubs (Device.h / Device.cpp)
 };
 

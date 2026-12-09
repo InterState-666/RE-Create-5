@@ -105,6 +105,11 @@ same files as before.
 
 ## Labels and value displays
 
+**Label the back panel jacks** (Device panel, on for new projects) labels the jacks the template puts on the back
+panel: AUDIO IN and AUDIO OUT next to each stereo pair and L / R over the jacks (effects: inputs and outputs;
+instruments: outputs; note players and helpers have no jacks), and names them in Reason ("Main Out Left") instead
+of the web form's "TBD". Turn it off to get exactly the web form's files. Projects made before keep their files.
+
 A **Label** is static text: it is drawn into an image (font size, bold, color) and placed on the panel like a decal,
 the way panel labels are usually drawn onto the panel graphics. With **Label new elements** on (toolbar), every
 knob, button, slider and socket you add gets a label under it, named after it; **Label & Display > Label** adds one
