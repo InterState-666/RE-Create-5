@@ -34,6 +34,20 @@ A background replaces `Panel_<panel>.png` and must be exactly the panel size. Wi
 byte-identical to the web form; with elements the output is fixed by `tests/fixtures/elements-hashes.json`, and
 `tests/check_project.lua` (run by ctest when Lua is installed) checks that the Lua files agree with each other.
 
+## Reopening and editing a project
+
+**Generate Project…** writes the project folder with a small `RECreate.json` (the form, the elements and a hash
+of each generated file). **File > Open Project…** (⌘O, or a folder given on the command line) reopens it: change
+anything, including the device size or type, then **Update Project** (⌘S) writes the changes in place.
+
+Only files that are still exactly as RE Create generated them are overwritten. A file you edited (your DSP code in
+`Device.cpp`, your own panel art...) is kept, and the new version is written next to it as `<file>.recreate-new`
+for you to merge. Projects without `RECreate.json` (from the web form) open from `info.lua`; their files that are
+identical to what RE Create generates are updated the same way. **Save as Zip…** never includes `RECreate.json`,
+so a project without elements is still byte-identical to the web form.
+
+`"RE Create" --elements-sample <dir>` writes a sample effect with one element of each type, to try a build.
+
 ## Panel editor
 
 The **Panels** tab is an editor: pick a panel (front, back, folded), drag images from the Media Library onto it
@@ -74,6 +88,7 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | `src/Element.*` | panel elements (types, default images, names) |
 | `src/Generator.*` | token substitution, sockets, routing and panel images |
 | `src/ProjectWriter.*` | zip and folder output |
+| `src/ProjectFile.*` | `RECreate.json`, reopening and safe in-place updates |
 | `src/MainWindow.*` | the window |
 | `src/PanelEditor.*` | drag-and-drop panel editor |
 | `src/MediaLibraryWidget.*` | media library browser, import and picker |

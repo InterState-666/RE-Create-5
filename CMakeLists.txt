@@ -35,6 +35,7 @@ add_library(recreate_core STATIC
   src/REInfo.h src/REInfo.cpp
   src/Generator.h src/Generator.cpp
   src/ProjectWriter.h src/ProjectWriter.cpp
+  src/ProjectFile.h src/ProjectFile.cpp
   resources/templates.qrc
 )
 target_include_directories(recreate_core PUBLIC src)

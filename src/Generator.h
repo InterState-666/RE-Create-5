@@ -45,6 +45,9 @@ public:
   QList<GeneratedFile> generateFiles();
   QStringList errors() const { return fErrors; }
 
+  // Image key (file name in GUI2D without .png) used by an element, empty if none / unknown
+  QString elementImageKey(const QString &name) const { return fElementKeys.value(name); }
+
   // Name of the root folder / zip, e.g. "com.acme.Blank-plugin"
   QString rootName() const;
 
@@ -86,6 +89,7 @@ private:
   QStringList fElementErrors;
   QMap<QString, QString> fImageSources;  // image key -> file of the images added by elements
   QMap<Panel, QString> fBackgrounds;     // panel -> file replacing the generated background
+  QMap<QString, QString> fElementKeys;   // element name -> image key
   QStringList fDeviceMembers, fDeviceInit, fDeviceRender;  // C++ stubs (Device.h / Device.cpp)
 };
 

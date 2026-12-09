@@ -261,7 +261,10 @@ void Generator::buildElements()
       else if(fBackgrounds.contains(e.panel))
         error(QStringLiteral("the %1 panel already has a background.").arg(toString(e.panel)));
       else
+      {
         fBackgrounds.insert(e.panel, path);
+        fElementKeys.insert(e.name, QStringLiteral("Panel_") + toString(e.panel));
+      }
       continue;
     }
 
@@ -289,6 +292,7 @@ void Generator::buildElements()
       key = imageKey(QString::fromStdString(re::edit::media::withSuffix(QFileInfo(path).fileName().toStdString(), n)));
     }
     fImageSources.insert(key, path);
+    fElementKeys.insert(e.name, key);
 
     const QString ps = toString(e.panel);
     Property prop;

@@ -1,0 +1,239 @@
+#include "ProjectFile.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+
+namespace recreate {
+
+namespace {
+constexpr int kFormatVersion = 1;
+
+QJsonObject toJson(const REInfo &info)
+{
+  return QJsonObject{{QStringLiteral("long_name"), info.longName},
+                     {QStringLiteral("manufacturer"), info.manufacturer},
+                     {QStringLiteral("medium_name"), info.mediumName},
+                     {QStringLiteral("short_name"), info.shortName},
+                     {QStringLiteral("product_id"), info.productId},
+                     {QStringLiteral("version_number"), info.version},
+                     {QStringLiteral("device_type"), toString(info.type)},
+                     {QStringLiteral("device_height_ru"), info.sizeInU}};
+}
+
+bool writeFile(const QString &path, const QByteArray &content, bool executable)
+{
+  if(!QDir().mkpath(QFileInfo(path).absolutePath()))
+    return false;
+  QFile out(path);
+  if(!out.open(QIODevice::WriteOnly) || out.write(content) != content.size())
+    return false;
+  out.close();
+  if(executable)
+    out.setPermissions(out.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther);
+  return true;
+}
+
+// value of `key = "..."` or `key = 123` in info.lua
+QString luaValue(const QString &text, const QString &key)
+{
+  const QRegularExpression re(QStringLiteral("^\\s*%1\\s*=\\s*(?:\"([^\"]*)\"|([0-9]+))").arg(key), QRegularExpression::MultilineOption);
+  const auto m = re.match(text);
+  if(!m.hasMatch())
+    return {};
+  return m.capturedLength(2) > 0 ? m.captured(2) : m.captured(1);
+}
+} // namespace
+
+QString sha256(const QByteArray &content)
+{
+  return QString::fromLatin1(QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex());
+}
+
+QByteArray projectFileContent(const REInfo &info, const Generator &generator, const QList<GeneratedFile> &files)
+{
+  QJsonArray elements;
+  for(const auto &e: info.elements)
+  {
+    QJsonObject o{{QStringLiteral("type"), toString(e.type)},
+                  {QStringLiteral("name"), e.name},
+                  {QStringLiteral("panel"), toString(e.panel)},
+                  {QStringLiteral("x"), e.x},
+                  {QStringLiteral("y"), e.y}};
+    if(!e.image.isEmpty())
+    {
+      // the copy in the project (portable), and where it came from
+      const QString key = generator.elementImageKey(e.name);
+      if(!key.isEmpty())
+        o.insert(QStringLiteral("image"), QStringLiteral("GUI2D/%1.png").arg(key));
+      o.insert(QStringLiteral("source"), e.image);
+    }
+    elements << o;
+  }
+  QJsonObject hashes;
+  for(const auto &f: files)
+    hashes.insert(f.path, sha256(f.content));
+  QJsonObject root{{QStringLiteral("format_version"), kFormatVersion},
+                   {QStringLiteral("generator"), QStringLiteral("RE Create (re-quickstart %1, RE SDK %2)")
+                                                   .arg(QLatin1String(kQuickstartVersion), QLatin1String(kSdkVersion))},
+                   {QStringLiteral("info"), toJson(info)},
+                   {QStringLiteral("elements"), elements},
+                   {QStringLiteral("files"), hashes}};
+  return QJsonDocument(root).toJson(QJsonDocument::Indented);
+}
+
+std::optional<OpenedProject> openProject(const QString &folder, QString *error)
+{
+  OpenedProject p;
+  p.folder = folder;
+  QDir dir(folder);
+
+  QFile pf(dir.filePath(QString::fromLatin1(kProjectFileName)));
+  if(pf.open(QIODevice::ReadOnly))
+  {
+    QJsonParseError perr;
+    const auto root = QJsonDocument::fromJson(pf.readAll(), &perr).object();
+    if(perr.error != QJsonParseError::NoError)
+    {
+      if(error)
+        *error = QStringLiteral("%1 cannot be read: %2").arg(QString::fromLatin1(kProjectFileName), perr.errorString());
+      return std::nullopt;
+    }
+    const auto info = root.value(QStringLiteral("info")).toObject();
+    p.info.longName = info.value(QStringLiteral("long_name")).toString();
+    p.info.manufacturer = info.value(QStringLiteral("manufacturer")).toString();
+    p.info.mediumName = info.value(QStringLiteral("medium_name")).toString();
+    p.info.shortName = info.value(QStringLiteral("short_name")).toString();
+    p.info.productId = info.value(QStringLiteral("product_id")).toString();
+    p.info.version = info.value(QStringLiteral("version_number")).toString(p.info.version);
+    deviceTypeFromString(info.value(QStringLiteral("device_type")).toString(), p.info.type);
+    p.info.sizeInU = info.value(QStringLiteral("device_height_ru")).toInt(1);
+
+    for(const auto &v: root.value(QStringLiteral("elements")).toArray())
+    {
+      const auto o = v.toObject();
+      Element e;
+      if(!elementTypeFromString(o.value(QStringLiteral("type")).toString(), e.type) ||
+         !panelFromString(o.value(QStringLiteral("panel")).toString(), e.panel))
+      {
+        p.warnings << QStringLiteral("Skipped an element of unknown type or panel.");
+        continue;
+      }
+      e.name = o.value(QStringLiteral("name")).toString();
+      e.x = o.value(QStringLiteral("x")).toInt();
+      e.y = o.value(QStringLiteral("y")).toInt();
+      // the copy in the project first, then the original
+      const QString copy = o.value(QStringLiteral("image")).toString();
+      const QString source = o.value(QStringLiteral("source")).toString();
+      if(!copy.isEmpty() && QFile::exists(dir.filePath(copy)))
+        e.image = QDir::cleanPath(dir.filePath(copy));
+      else if(!source.isEmpty())
+      {
+        e.image = source;
+        if(!source.startsWith(u':') && !QFile::exists(source))
+          p.warnings << QStringLiteral("%1: image %2 not found.").arg(e.name, source);
+      }
+      p.info.elements << e;
+    }
+    const auto files = root.value(QStringLiteral("files")).toObject();
+    for(auto it = files.begin(); it != files.end(); ++it)
+      p.hashes.insert(it.key(), it.value().toString());
+    p.hasProjectFile = true;
+    return p;
+  }
+
+  // no RECreate.json: read info.lua
+  QFile f(dir.filePath(QStringLiteral("info.lua")));
+  if(!f.open(QIODevice::ReadOnly))
+  {
+    if(error)
+      *error = QStringLiteral("%1 is not a Rack Extension project (no info.lua).").arg(folder);
+    return std::nullopt;
+  }
+  const QString text = QString::fromUtf8(f.readAll());
+  p.info.longName = luaValue(text, QStringLiteral("long_name"));
+  p.info.mediumName = luaValue(text, QStringLiteral("medium_name"));
+  p.info.shortName = luaValue(text, QStringLiteral("short_name"));
+  p.info.productId = luaValue(text, QStringLiteral("product_id"));
+  p.info.manufacturer = luaValue(text, QStringLiteral("manufacturer"));
+  const QString version = luaValue(text, QStringLiteral("version_number"));
+  if(!version.isEmpty())
+    p.info.version = version;
+  if(!deviceTypeFromString(luaValue(text, QStringLiteral("device_type")), p.info.type))
+    p.warnings << QStringLiteral("Unknown device type in info.lua; using Studio FX.");
+  const int ru = luaValue(text, QStringLiteral("device_height_ru")).toInt();
+  if(ru > 0)
+    p.info.sizeInU = ru;
+  p.warnings << QStringLiteral("This project was not made by RE Create (or by an older version): only the files that are "
+                               "still exactly as generated will be updated, the others get a %1 copy.")
+                  .arg(QString::fromLatin1(kNewSuffix));
+  return p;
+}
+
+UpdateResult updateFolder(const QString &folder, const QList<GeneratedFile> &files, const QMap<QString, QString> &previous,
+                          const QByteArray &projectFile)
+{
+  UpdateResult r;
+  QDir dir(folder);
+  if(!dir.exists() && !QDir().mkpath(folder))
+  {
+    r.error = QStringLiteral("Cannot create folder %1").arg(folder);
+    return r;
+  }
+
+  QStringList generated;
+  for(const auto &f: files)
+  {
+    generated << f.path;
+    const QString full = dir.filePath(f.path);
+    QFile current(full);
+    if(!current.exists())
+    {
+      if(!writeFile(full, f.content, f.executable))
+        return r.error = QStringLiteral("Cannot write %1").arg(full), r;
+      r.written << f.path;
+      continue;
+    }
+    if(!current.open(QIODevice::ReadOnly))
+      return r.error = QStringLiteral("Cannot read %1").arg(full), r;
+    const QByteArray existing = current.readAll();
+    current.close();
+    if(existing == f.content)
+    {
+      r.unchanged << f.path;
+      QFile::remove(full + QString::fromLatin1(kNewSuffix));  // an older proposal is obsolete
+      continue;
+    }
+    if(previous.value(f.path) == sha256(existing))
+    {
+      // as generated last time: safe to replace
+      if(!writeFile(full, f.content, f.executable))
+        return r.error = QStringLiteral("Cannot write %1").arg(full), r;
+      QFile::remove(full + QString::fromLatin1(kNewSuffix));
+      r.written << f.path;
+    }
+    else
+    {
+      // edited by hand: keep it, propose the new version next to it
+      if(!writeFile(full + QString::fromLatin1(kNewSuffix), f.content, false))
+        return r.error = QStringLiteral("Cannot write %1%2").arg(full, QString::fromLatin1(kNewSuffix)), r;
+      r.kept << f.path;
+    }
+  }
+
+  for(auto it = previous.begin(); it != previous.end(); ++it)
+    if(!generated.contains(it.key()) && QFile::exists(dir.filePath(it.key())))
+      r.obsolete << it.key();
+
+  // record what was generated; a kept file stays "edited" (its hash is the one of the new version, not of the file)
+  if(!writeFile(dir.filePath(QString::fromLatin1(kProjectFileName)), projectFile, false))
+    r.error = QStringLiteral("Cannot write %1").arg(QString::fromLatin1(kProjectFileName));
+  return r;
+}
+
+} // namespace recreate

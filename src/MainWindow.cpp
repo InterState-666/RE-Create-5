@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "MediaLibraryWidget.h"
 #include "PanelEditor.h"
+#include "ProjectFile.h"
 #include "ProjectWriter.h"
 
 #include <QComboBox>
@@ -163,6 +164,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fLibraryDock->setWidget(fLibrary);
   addDockWidget(Qt::BottomDockWidgetArea, fLibraryDock);
   QTimer::singleShot(0, this, [this] { resizeDocks({fLibraryDock}, {300}, Qt::Vertical); });
+  auto fileMenu = menuBar()->addMenu(QStringLiteral("File"));
+  fileMenu->addAction(QStringLiteral("New Project"), QKeySequence::New, this, &MainWindow::newProject);
+  fileMenu->addAction(QStringLiteral("Open Project…"), QKeySequence::Open, this, &MainWindow::openProject);
+  fileMenu->addSeparator();
+  fileMenu->addAction(QStringLiteral("Generate / Update Project"), QKeySequence::Save, this, &MainWindow::saveFolder);
+  fileMenu->addAction(QStringLiteral("Save as Zip…"), this, &MainWindow::saveZip);
+
   auto editMenu = menuBar()->addMenu(QStringLiteral("Edit"));
   auto undo = fUndo->createUndoAction(this, QStringLiteral("Undo"));
   undo->setShortcut(QKeySequence::Undo);
@@ -242,6 +250,7 @@ REInfo MainWindow::currentInfo() const
   info.productId = fProductId->text();
   deviceTypeFromString(fType->currentData().toString(), info.type);
   info.sizeInU = fSize->currentData().toInt();
+  info.version = fVersion;
   info.elements = fElements;
   return info;
 }
@@ -359,20 +368,124 @@ void MainWindow::saveFolder()
 {
   if(fFiles.isEmpty())
     return;
+
+  QString root = fProjectFolder;
+  if(root.isEmpty())
+  {
+    QSettings s;
+    const QString dir = s.value(QStringLiteral("lastDir"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
+    const QString parent = QFileDialog::getExistingDirectory(this, QStringLiteral("Choose where to create the project"), dir);
+    if(parent.isEmpty())
+      return;
+    s.setValue(QStringLiteral("lastDir"), parent);
+    if(QDir(parent).exists(fGenerator->rootName()))
+    {
+      QMessageBox::critical(this, QStringLiteral("RE Create"),
+                            QStringLiteral("%1 already exists in %2. Use File > Open Project… to edit it.").arg(fGenerator->rootName(), parent));
+      return;
+    }
+    root = QDir(parent).filePath(fGenerator->rootName());
+  }
+
+  const auto result = updateFolder(root, fFiles, fProjectHashes, projectFileContent(currentInfo(), *fGenerator, fFiles));
+  if(!result.error.isEmpty())
+  {
+    QMessageBox::critical(this, QStringLiteral("RE Create"), result.error);
+    return;
+  }
+  saveSettings();
+  const bool created = fProjectFolder.isEmpty();
+  fProjectFolder = root;
+  for(const auto &f: fFiles)
+    fProjectHashes.insert(f.path, sha256(f.content));
+  fUndo->setClean();
+  updateTitle();
+
+  if(!result.kept.isEmpty() || !result.obsolete.isEmpty())
+  {
+    QString msg = QStringLiteral("%1 file(s) updated.").arg(result.written.size());
+    if(!result.kept.isEmpty())
+      msg += QStringLiteral("\n\nYou edited these files, so they were kept. The new version of each is next to it as "
+                            "<file>%1, to merge by hand:\n").arg(QString::fromLatin1(kNewSuffix)) + result.kept.join(u'\n');
+    if(!result.obsolete.isEmpty())
+      msg += QStringLiteral("\n\nThese files are not used any more (left in place):\n") + result.obsolete.join(u'\n');
+    QMessageBox::information(this, QStringLiteral("RE Create"), msg);
+  }
+  statusBar()->showMessage(created ? QStringLiteral("Created %1").arg(root)
+                                   : QStringLiteral("Updated %1 (%2 file(s) changed)").arg(root).arg(result.written.size()),
+                           8000);
+}
+
+void MainWindow::newProject()
+{
+  fProjectFolder.clear();
+  fProjectHashes.clear();
+  fVersion = QStringLiteral("1.0.0d1");
+  fElements.clear();
+  fUndo->clear();
+  for(auto e: {fLongName, fMediumName, fShortName, fProductId})
+    e->clear();
+  loadSettings();
+  fType->setCurrentIndex(fType->findData(toString(DeviceType::studio_fx)));
+  fSize->setCurrentIndex(0);
+  updateTitle();
+  refresh();
+}
+
+void MainWindow::openProject()
+{
   QSettings s;
   const QString dir = s.value(QStringLiteral("lastDir"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
-  const QString parent = QFileDialog::getExistingDirectory(this, QStringLiteral("Choose where to create the project"), dir);
-  if(parent.isEmpty())
+  const QString folder = QFileDialog::getExistingDirectory(this, QStringLiteral("Open a Rack Extension project folder"), dir);
+  if(folder.isEmpty())
     return;
-  s.setValue(QStringLiteral("lastDir"), parent);
-  const QString error = writeFolder(parent, fGenerator->rootName(), fFiles);
-  if(!error.isEmpty())
-    QMessageBox::critical(this, QStringLiteral("RE Create"), error);
-  else
+  s.setValue(QStringLiteral("lastDir"), QFileInfo(folder).absolutePath());
+  openProjectFolder(folder);
+}
+
+bool MainWindow::openProjectFolder(const QString &folder)
+{
+  QString error;
+  auto p = recreate::openProject(folder, &error);
+  if(!p)
   {
-    saveSettings();
-    statusBar()->showMessage(QStringLiteral("Created %1").arg(QDir(parent).filePath(fGenerator->rootName())), 8000);
+    QMessageBox::critical(this, QStringLiteral("RE Create"), error);
+    return false;
   }
+  fLongName->setText(p->info.longName);
+  fManufacturer->setText(p->info.manufacturer);
+  fMediumName->setText(p->info.mediumName);
+  fShortName->setText(p->info.shortName);
+  fProductId->setText(p->info.productId);
+  fType->setCurrentIndex(fType->findData(toString(p->info.type)));
+  fSize->setCurrentIndex(fSize->findData(p->info.sizeInU));
+  fVersion = p->info.version;
+  fElements = p->info.elements;
+  fProjectFolder = QFileInfo(folder).absoluteFilePath();
+  fProjectHashes = p->hashes;
+  if(!p->hasProjectFile)
+  {
+    // the files as RE Create would have generated them: those still identical can be updated safely
+    Generator gen(p->info);
+    for(const auto &f: gen.generateFiles())
+      fProjectHashes.insert(f.path, sha256(f.content));
+  }
+  fUndo->clear();
+  refresh();
+  updateTitle();
+  if(!p->warnings.isEmpty())
+    QMessageBox::information(this, QStringLiteral("RE Create"), p->warnings.join(QStringLiteral("\n\n")));
+  statusBar()->showMessage(QStringLiteral("Opened %1").arg(fProjectFolder), 8000);
+  return true;
+}
+
+void MainWindow::updateTitle()
+{
+  fSaveFolder->setText(fProjectFolder.isEmpty() ? QStringLiteral("Generate Project…") : QStringLiteral("Update Project"));
+  fSaveFolder->setToolTip(fProjectFolder.isEmpty() ? QString()
+                                                   : QStringLiteral("Writes the changes into %1. Files you edited are kept.").arg(fProjectFolder));
+  setWindowTitle(fProjectFolder.isEmpty() ? QStringLiteral("RE Create")
+                                          : QStringLiteral("%1 — RE Create").arg(QFileInfo(fProjectFolder).fileName()));
 }
 
 void MainWindow::fillSample()

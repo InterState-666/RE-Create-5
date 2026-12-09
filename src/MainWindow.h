@@ -3,6 +3,7 @@
 #include "Generator.h"
 
 #include <QMainWindow>
+#include <QMap>
 #include <memory>
 
 class QComboBox;
@@ -30,6 +31,9 @@ public:
   ~MainWindow() override;
 
   REInfo currentInfo() const;
+  // Opens a generated project folder (also from the command line)
+  bool open(const QString &folder) { return openProjectFolder(folder); }
+
   // Types a sample device into the form (used for screenshots)
   void fillSample();
 
@@ -47,6 +51,10 @@ private:
   void showFile(int row);
   void saveZip();
   void saveFolder();
+  void newProject();
+  void openProject();
+  bool openProjectFolder(const QString &folder);
+  void updateTitle();
   void loadSettings();
   void saveSettings() const;
 
@@ -68,6 +76,11 @@ private:
   PanelEditor *fEditor{};
   QUndoStack *fUndo{};
   QList<Element> fElements;
+
+  // project being edited (empty: new project)
+  QString fProjectFolder;
+  QString fVersion = QStringLiteral("1.0.0d1");
+  QMap<QString, QString> fProjectHashes;  // files as last generated
   QListWidget *fFileList{};
   QDockWidget *fLibraryDock{};
   MediaLibraryWidget *fLibrary{};

@@ -1,4 +1,5 @@
 #include "Generator.h"
+#include "ProjectFile.h"
 #include "ProjectWriter.h"
 #include "REInfo.h"
 
@@ -307,6 +308,119 @@ private slots:
     QList<Element> l{Element{ElementType::knob, QStringLiteral("Knob1"), Panel::front, 0, 0, QString()}};
     QCOMPARE(nextElementName(ElementType::knob, l), QStringLiteral("Knob2"));
     QCOMPARE(nextElementName(ElementType::cv_input, l), QStringLiteral("CVIn1"));
+  }
+
+  // A project written with RECreate.json reopens with the same form and elements, and regenerates the same files
+  void reopenProject()
+  {
+    QTemporaryDir dir;
+    REInfo info = elementsInfo();
+    QImage img(60, 120, QImage::Format_ARGB32);
+    img.fill(Qt::green);
+    const QString lamp = dir.filePath(QStringLiteral("Lamp_2frames.png"));
+    QVERIFY(img.save(lamp));
+    info.elements << Element{ElementType::toggle_button, QStringLiteral("Lamp"), Panel::front, 2000, 100, lamp};
+
+    Generator gen(info);
+    const auto files = gen.generateFiles();
+    QVERIFY(gen.errors().isEmpty());
+    const QString root = dir.filePath(gen.rootName());
+    QCOMPARE(updateFolder(root, files, {}, projectFileContent(info, gen, files)).error, QString());
+    QVERIFY(QFile::exists(root + QStringLiteral("/RECreate.json")));
+    QVERIFY(QFile::exists(root + QStringLiteral("/GUI2D/Lamp_2frames.png")));
+
+    QString error;
+    auto opened = openProject(root, &error);
+    QVERIFY2(opened, qPrintable(error));
+    QVERIFY(opened->hasProjectFile);
+    QCOMPARE(opened->info.longName, info.longName);
+    QVERIFY(opened->info.type == info.type);
+    QCOMPARE(opened->info.sizeInU, info.sizeInU);
+    QCOMPARE(opened->info.elements.size(), info.elements.size());
+    // images now come from the copy in the project
+    QCOMPARE(opened->info.elements.last().image, QDir::cleanPath(root + QStringLiteral("/GUI2D/Lamp_2frames.png")));
+    QVERIFY(opened->info.elements.first().image.isEmpty());  // default image
+
+    // same files again: nothing to write
+    Generator again(opened->info);
+    const auto files2 = again.generateFiles();
+    QVERIFY(again.errors().isEmpty());
+    const auto r = updateFolder(root, files2, opened->hashes, projectFileContent(opened->info, again, files2));
+    QCOMPARE(r.error, QString());
+    QVERIFY2(r.written.isEmpty() || (r.written.size() == 0), qPrintable(r.written.join(u',')));
+    QVERIFY(r.kept.isEmpty());
+  }
+
+  // Changing the size updates the files that were not edited, and keeps the ones that were
+  void updateProjectKeepsEdits()
+  {
+    QTemporaryDir dir;
+    REInfo info = testInfo(DeviceType::instrument, 1);
+    info.elements << Element{ElementType::knob, QStringLiteral("Cutoff"), Panel::front, 400, 100, QString()};
+    Generator gen(info);
+    const auto files = gen.generateFiles();
+    const QString root = dir.filePath(gen.rootName());
+    QCOMPARE(updateFolder(root, files, {}, projectFileContent(info, gen, files)).error, QString());
+
+    // the developer writes code in Device.cpp
+    {
+      QFile f(root + QStringLiteral("/src/cpp/Device.cpp"));
+      QVERIFY(f.open(QIODevice::Append));
+      f.write("\n// my DSP code\n");
+    }
+
+    auto opened = openProject(root, nullptr);
+    QVERIFY(opened);
+    opened->info.sizeInU = 3;
+    opened->info.elements << Element{ElementType::cv_input, QStringLiteral("CutoffCV"), Panel::back, 400, 400, QString()};
+    Generator gen3(opened->info);
+    const auto files3 = gen3.generateFiles();
+    QVERIFY2(gen3.errors().isEmpty(), qPrintable(gen3.errors().join(u'\n')));
+    const auto r = updateFolder(root, files3, opened->hashes, projectFileContent(opened->info, gen3, files3));
+    QCOMPARE(r.error, QString());
+    QVERIFY(r.written.contains(QStringLiteral("info.lua")));
+    QVERIFY(r.written.contains(QStringLiteral("GUI2D/hdgui_2D.lua")));
+    QVERIFY(r.written.contains(QStringLiteral("GUI2D/Panel_front.png")));
+    QVERIFY(r.written.contains(QStringLiteral("GUI2D/Cable_Attachment_CV_01_1frames.png")));
+    QCOMPARE(r.kept, QStringList{QStringLiteral("src/cpp/Device.cpp")});
+    {
+      QFile f(root + QStringLiteral("/src/cpp/Device.cpp"));
+      QVERIFY(f.open(QIODevice::ReadOnly));
+      QVERIFY(f.readAll().contains("my DSP code"));  // untouched
+      QFile n(root + QStringLiteral("/src/cpp/Device.cpp.recreate-new"));
+      QVERIFY(n.open(QIODevice::ReadOnly));
+      QVERIFY(n.readAll().contains("fCutoffCV"));
+    }
+    {
+      QFile f(root + QStringLiteral("/info.lua"));
+      QVERIFY(f.open(QIODevice::ReadOnly));
+      QVERIFY(f.readAll().contains("device_height_ru = 3"));
+    }
+    QCOMPARE(QImage(root + QStringLiteral("/GUI2D/Panel_front.png")).height(), 3 * 345);
+  }
+
+  // A project from the web form (no RECreate.json) opens from info.lua; unchanged files can be updated
+  void openWebFormProject()
+  {
+    QTemporaryDir dir;
+    const REInfo info = testInfo(DeviceType::studio_fx, 2);
+    Generator gen(info);
+    const auto files = gen.generateFiles();
+    QCOMPARE(writeFolder(dir.path(), gen.rootName(), files), QString());
+    const QString root = dir.filePath(gen.rootName());
+    QString error;
+    auto opened = openProject(root, &error);
+    QVERIFY2(opened, qPrintable(error));
+    QVERIFY(!opened->hasProjectFile);
+    QCOMPARE(opened->info.longName, info.longName);
+    QCOMPARE(opened->info.manufacturer, info.manufacturer);
+    QCOMPARE(opened->info.mediumName, info.mediumName);
+    QCOMPARE(opened->info.shortName, info.shortName);
+    QCOMPARE(opened->info.productId, info.productId);
+    QCOMPARE(opened->info.version, info.version);
+    QVERIFY(opened->info.type == info.type);
+    QCOMPARE(opened->info.sizeInU, 2);
+    QVERIFY(!openProject(dir.path(), &error));  // not a project
   }
 
   void zipLayout()
