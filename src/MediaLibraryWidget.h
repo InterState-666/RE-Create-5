@@ -1,0 +1,97 @@
+// Browser for re-edit's media library (shared with RE Edit): categories, search, thumbnails, import, and
+// drag and drop of images onto the panels.
+#pragma once
+
+#include "Element.h"
+
+#include <MediaLibrary.h>
+
+#include <QWidget>
+#include <memory>
+#include <optional>
+
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QListWidgetItem;
+class QMimeData;
+class QProgressDialog;
+class QPushButton;
+class QTimer;
+
+namespace recreate {
+
+// What is dragged from the library (or picked in it)
+struct LibraryImage
+{
+  QString path;        // absolute path of the PNG in the library
+  ElementType type;    // element suggested for the image
+  int frameWidth = 0;
+  int frameHeight = 0;
+};
+
+class MediaLibraryWidget : public QWidget
+{
+  Q_OBJECT
+public:
+  static constexpr const char *kMimeType = "application/x-recreate-library-image";
+
+  // root: library folder (default: RE Edit's, so both apps share one library)
+  explicit MediaLibraryWidget(QWidget *parent = nullptr, const QString &root = QString());
+  ~MediaLibraryWidget() override;
+
+  re::edit::media::Library &library() { return *fLibrary; }
+  QString rootPath() const;
+
+  // Reloads the index from disk
+  void reload();
+
+  static QMimeData *mimeData(const LibraryImage &image);
+  static std::optional<LibraryImage> fromMimeData(const QMimeData *mime);
+
+  // Modal picker: returns the chosen image, or nothing when cancelled
+  static std::optional<LibraryImage> pick(QWidget *parent, const QString &title, std::optional<ElementType> filter = {});
+
+signals:
+  // double-click on an image
+  void imageActivated(const recreate::LibraryImage &image);
+
+private:
+  void refreshItems();
+  void applyFilter();
+  void showDetails();
+  void importFolder();
+  void pollTask();
+  void setCategory(re::edit::media::Category c);
+  void setFrames();
+  void removeSelected();
+  void revealSelected();
+  std::optional<re::edit::media::Item> selectedItem() const;
+  LibraryImage toImage(const re::edit::media::Item &item) const;
+  QPixmap thumbnail(const re::edit::media::Item &item) const;
+
+  std::unique_ptr<re::edit::media::Library> fLibrary;
+  int fVersion = -1;
+  std::optional<ElementType> fFilter;
+
+  QLineEdit *fSearch{};
+  QComboBox *fCategory{};
+  QPushButton *fImport{};
+  QListWidget *fGrid{};
+  QLabel *fPreview{};
+  QLabel *fInfo{};
+  QPushButton *fCategoryButton{};
+  QPushButton *fFramesButton{};
+  QPushButton *fRevealButton{};
+  QPushButton *fRemoveButton{};
+  QLabel *fStatus{};
+  QTimer *fTimer{};
+  QProgressDialog *fProgress{};
+
+  friend class LibraryGrid;
+};
+
+} // namespace recreate
+
+Q_DECLARE_METATYPE(recreate::LibraryImage)

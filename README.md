@@ -34,6 +34,17 @@ A background replaces `Panel_<panel>.png` and must be exactly the panel size. Wi
 byte-identical to the web form; with elements the output is fixed by `tests/fixtures/elements-hashes.json`, and
 `tests/check_project.lua` (run by ctest when Lua is installed) checks that the Lua files agree with each other.
 
+## Media library
+
+The **Media Library** panel (View > Media Library, ⌘L) is RE Edit's media library: the same folder
+(`~/Library/Application Support/RE Edit/Media Library`) and index, so images imported in either app show up in
+both. **Import Folder…** copies the PNG images of a folder into it (sorted into categories, de-duplicated, frame
+counts read from the file names). Select an image to see its details, change its category or frame count, or
+remove it. Each image suggests the element it becomes (a 63-frame knob strip becomes a knob, and so on); drag it
+onto a panel, or double-click it.
+
+The library code is re-edit's `MediaLibrary.h/.cpp`, unchanged, in `third_party/re-edit` (see `SOURCE.md`).
+
 ## Building
 
 Requirements: CMake 3.21+, Qt 6.4+ (Widgets), a C++17 compiler (Xcode command line tools on macOS).
@@ -56,6 +67,8 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | `src/Generator.*` | token substitution, sockets, routing and panel images |
 | `src/ProjectWriter.*` | zip and folder output |
 | `src/MainWindow.*` | the window |
+| `src/MediaLibraryWidget.*` | media library browser, import and picker |
+| `third_party/re-edit/` | re-edit's media library (unchanged) |
 | `resources/plugin/` | templates from re-quickstart 2.0.5 (see `resources/plugin/SOURCE.md`) |
 | `resources/elements/` | default element images and the `Device` C++ template used when elements need stubs |
 | `tests/fixtures/` | hashes of the files the live web form produced |

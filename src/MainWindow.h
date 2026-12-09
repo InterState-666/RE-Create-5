@@ -14,8 +14,11 @@ class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
 class QTabWidget;
+class QDockWidget;
 
 namespace recreate {
+
+class MediaLibraryWidget;
 
 class MainWindow : public QMainWindow
 {
@@ -65,6 +68,8 @@ private:
   QScrollArea *fPanelScroll{};
   QImage fPanelPreview;
   QListWidget *fFileList{};
+  QDockWidget *fLibraryDock{};
+  MediaLibraryWidget *fLibrary{};
   QPlainTextEdit *fFileView{};
 
   std::unique_ptr<Generator> fGenerator;

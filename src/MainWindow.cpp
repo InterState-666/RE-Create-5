@@ -1,7 +1,10 @@
 #include "MainWindow.h"
+#include "MediaLibraryWidget.h"
 #include "ProjectWriter.h"
 
 #include <QComboBox>
+#include <QDockWidget>
+#include <QMenuBar>
 #include <QEvent>
 #include <QDir>
 #include <QFileDialog>
@@ -23,6 +26,7 @@
 #include <QStatusBar>
 #include <QStandardPaths>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace recreate {
@@ -146,12 +150,32 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     fPreviewTabs->addTab(split, QStringLiteral("Files"));
   }
 
+  // scrolls when the media library leaves little room
+  auto formScroll = new QScrollArea;
+  formScroll->setWidget(formWidget);
+  formScroll->setWidgetResizable(true);
+  formScroll->setFrameShape(QFrame::NoFrame);
+  formScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  formScroll->setMinimumWidth(formWidget->minimumWidth() + 24);
+
   auto mainSplit = new QSplitter;
-  mainSplit->addWidget(formWidget);
+  mainSplit->addWidget(formScroll);
   mainSplit->addWidget(fPreviewTabs);
   mainSplit->setStretchFactor(1, 2);
   setCentralWidget(mainSplit);
-  resize(1300, 760);
+  resize(1300, 900);
+
+  // media library shared with RE Edit (drag images onto the panels)
+  fLibrary = new MediaLibraryWidget;
+  fLibraryDock = new QDockWidget(QStringLiteral("Media Library"), this);
+  fLibraryDock->setObjectName(QStringLiteral("MediaLibrary"));
+  fLibraryDock->setWidget(fLibrary);
+  addDockWidget(Qt::BottomDockWidgetArea, fLibraryDock);
+  QTimer::singleShot(0, this, [this] { resizeDocks({fLibraryDock}, {300}, Qt::Vertical); });
+  auto viewMenu = menuBar()->addMenu(QStringLiteral("View"));
+  auto libraryAction = fLibraryDock->toggleViewAction();
+  libraryAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+L")));
+  viewMenu->addAction(libraryAction);
 
   connect(fLongName, &QLineEdit::textEdited, this, &MainWindow::onLongNameEdited);
   connect(fManufacturer, &QLineEdit::textEdited, this, &MainWindow::onManufacturerEdited);

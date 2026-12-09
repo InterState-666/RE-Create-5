@@ -170,6 +170,29 @@ int numFramesFromFileName(const QString &fileName)
   return n > 0 ? n : 1;
 }
 
+ElementType elementTypeForWidget(const QString &w)
+{
+  if(w == QStringLiteral("analog_knob") || w == QStringLiteral("pitch_wheel") || w == QStringLiteral("zero_snap_knob"))
+    return ElementType::knob;
+  if(w == QStringLiteral("sequence_fader"))
+    return ElementType::slider;
+  if(w == QStringLiteral("toggle_button"))
+    return ElementType::toggle_button;
+  if(w == QStringLiteral("momentary_button"))
+    return ElementType::momentary_button;
+  if(w == QStringLiteral("cv_input_socket"))
+    return ElementType::cv_input;
+  if(w == QStringLiteral("cv_output_socket"))
+    return ElementType::cv_output;
+  if(w == QStringLiteral("audio_input_socket"))
+    return ElementType::audio_input;
+  if(w == QStringLiteral("audio_output_socket"))
+    return ElementType::audio_output;
+  if(w == QStringLiteral("panel_background"))
+    return ElementType::background;
+  return ElementType::decal;
+}
+
 QString nextElementName(ElementType t, const QList<Element> &existing)
 {
   const QString prefix = defaultNamePrefix(t);

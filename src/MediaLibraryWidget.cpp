@@ -1,0 +1,544 @@
+#include "MediaLibraryWidget.h"
+
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QImage>
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QProcess>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QSplitter>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QUrl>
+#include <QVBoxLayout>
+
+namespace recreate {
+
+namespace media = re::edit::media;
+
+namespace {
+
+constexpr int kHashRole = Qt::UserRole;
+
+QString qs(const std::string &s) { return QString::fromStdString(s); }
+QString qs(const std::filesystem::path &p) { return QString::fromStdString(p.u8string()); }
+
+std::filesystem::path toPath(const QString &s) { return std::filesystem::u8path(s.toStdString()); }
+
+QString formatBytes(std::uintmax_t bytes)
+{
+  if(bytes >= 1024 * 1024)
+    return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+  if(bytes >= 1024)
+    return QStringLiteral("%1 KB").arg(double(bytes) / 1024.0, 0, 'f', 1);
+  return QStringLiteral("%1 bytes").arg(qulonglong(bytes));
+}
+
+// library category shown first for an element type (in the picker)
+std::optional<media::Category> categoryFor(ElementType t)
+{
+  switch(t)
+  {
+    case ElementType::knob: return media::Category::kKnobs;
+    case ElementType::toggle_button:
+    case ElementType::momentary_button: return media::Category::kButtons;
+    case ElementType::slider: return media::Category::kSliders;
+    case ElementType::cv_input:
+    case ElementType::cv_output:
+    case ElementType::audio_input:
+    case ElementType::audio_output: return media::Category::kSockets;
+    case ElementType::background: return media::Category::kPanels;
+    case ElementType::decal: return media::Category::kDecorations;
+  }
+  return std::nullopt;
+}
+
+} // namespace
+
+// Grid that drags the selected image
+class LibraryGrid : public QListWidget
+{
+public:
+  explicit LibraryGrid(MediaLibraryWidget *owner) : fOwner(owner)
+  {
+    setViewMode(QListView::IconMode);
+    setResizeMode(QListView::Adjust);
+    setMovement(QListView::Static);
+    setIconSize(QSize(media::kThumbnailSize, media::kThumbnailSize));
+    setGridSize(QSize(media::kThumbnailSize + 28, media::kThumbnailSize + 34));
+    setWordWrap(true);
+    setUniformItemSizes(true);
+    setSelectionMode(QAbstractItemView::SingleSelection);
+    setDragEnabled(true);
+    setDragDropMode(QAbstractItemView::DragOnly);
+    setContextMenuPolicy(Qt::CustomContextMenu);
+  }
+
+protected:
+  QStringList mimeTypes() const override { return {QString::fromLatin1(MediaLibraryWidget::kMimeType)}; }
+
+  QMimeData *mimeData(const QList<QListWidgetItem *> &items) const override
+  {
+    if(items.isEmpty())
+      return nullptr;
+    auto item = fOwner->fLibrary->findByHash(items.first()->data(kHashRole).toString().toStdString());
+    if(!item)
+      return nullptr;
+    return MediaLibraryWidget::mimeData(fOwner->toImage(*item));
+  }
+
+private:
+  MediaLibraryWidget *fOwner;
+};
+
+MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
+  : QWidget(parent),
+    fLibrary(std::make_unique<media::Library>(root.isEmpty() ? media::Library::defaultRoot() : toPath(root)))
+{
+  qRegisterMetaType<LibraryImage>();
+
+  auto v = new QVBoxLayout(this);
+  v->setContentsMargins(4, 4, 4, 4);
+
+  auto bar = new QHBoxLayout;
+  fSearch = new QLineEdit;
+  fSearch->setPlaceholderText(QStringLiteral("Search"));
+  fSearch->setClearButtonEnabled(true);
+  fCategory = new QComboBox;
+  fCategory->addItem(QStringLiteral("All categories"), -1);
+  for(auto c: media::kAllCategories)
+    fCategory->addItem(QString::fromLatin1(media::toString(c)), int(c));
+  fImport = new QPushButton(QStringLiteral("Import Folder…"));
+  fImport->setToolTip(QStringLiteral("Copies the PNG images of a folder into the library (the originals are not moved)"));
+  bar->addWidget(fSearch, 1);
+  bar->addWidget(fCategory);
+  bar->addWidget(fImport);
+  v->addLayout(bar);
+
+  // details on the left (as in RE Edit), grid on the right
+  auto split = new QSplitter;
+  auto details = new QWidget;
+  auto dv = new QVBoxLayout(details);
+  dv->setContentsMargins(0, 0, 0, 0);
+  fPreview = new QLabel;
+  fPreview->setAlignment(Qt::AlignCenter);
+  fPreview->setMinimumSize(160, 160);
+  fInfo = new QLabel;
+  fInfo->setWordWrap(true);
+  fInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  fCategoryButton = new QPushButton(QStringLiteral("Category"));
+  fFramesButton = new QPushButton(QStringLiteral("Number of Frames…"));
+  fRevealButton = new QPushButton(QStringLiteral("Show in Finder"));
+  fRemoveButton = new QPushButton(QStringLiteral("Remove from Library…"));
+  auto categoryMenu = new QMenu(fCategoryButton);
+  for(auto c: media::kAllCategories)
+    categoryMenu->addAction(QString::fromLatin1(media::toString(c)), this, [this, c] { setCategory(c); });
+  fCategoryButton->setMenu(categoryMenu);
+  dv->addWidget(fPreview);
+  dv->addWidget(fInfo);
+  dv->addWidget(fCategoryButton);
+  dv->addWidget(fFramesButton);
+  dv->addWidget(fRevealButton);
+  dv->addWidget(fRemoveButton);
+  dv->addStretch();
+  fGrid = new LibraryGrid(this);
+  split->addWidget(details);
+  split->addWidget(fGrid);
+  split->setStretchFactor(1, 3);
+  v->addWidget(split, 1);
+
+  fStatus = new QLabel;
+  fStatus->setStyleSheet(QStringLiteral("color: palette(placeholder-text); font-size: 11px;"));
+  v->addWidget(fStatus);
+
+  fTimer = new QTimer(this);
+  fTimer->setInterval(100);
+
+  connect(fSearch, &QLineEdit::textChanged, this, &MediaLibraryWidget::applyFilter);
+  connect(fCategory, &QComboBox::currentIndexChanged, this, &MediaLibraryWidget::applyFilter);
+  connect(fImport, &QPushButton::clicked, this, &MediaLibraryWidget::importFolder);
+  connect(fGrid, &QListWidget::currentItemChanged, this, &MediaLibraryWidget::showDetails);
+  connect(fGrid, &QListWidget::itemDoubleClicked, this, [this] {
+    if(auto item = selectedItem())
+      emit imageActivated(toImage(*item));
+  });
+  connect(fGrid, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+    if(!fGrid->itemAt(pos))
+      return;
+    QMenu menu;
+    auto cat = menu.addMenu(QStringLiteral("Category"));
+    for(auto c: media::kAllCategories)
+      cat->addAction(QString::fromLatin1(media::toString(c)), this, [this, c] { setCategory(c); });
+    menu.addAction(QStringLiteral("Number of Frames…"), this, &MediaLibraryWidget::setFrames);
+    menu.addAction(QStringLiteral("Show in Finder"), this, &MediaLibraryWidget::revealSelected);
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Remove from Library…"), this, &MediaLibraryWidget::removeSelected);
+    menu.exec(fGrid->viewport()->mapToGlobal(pos));
+  });
+  connect(fFramesButton, &QPushButton::clicked, this, &MediaLibraryWidget::setFrames);
+  connect(fRevealButton, &QPushButton::clicked, this, &MediaLibraryWidget::revealSelected);
+  connect(fRemoveButton, &QPushButton::clicked, this, &MediaLibraryWidget::removeSelected);
+  connect(fTimer, &QTimer::timeout, this, &MediaLibraryWidget::pollTask);
+
+  reload();
+}
+
+MediaLibraryWidget::~MediaLibraryWidget()
+{
+  if(fLibrary)
+    fLibrary->cancelTask();  // the Library destructor joins its thread
+}
+
+QString MediaLibraryWidget::rootPath() const { return qs(fLibrary->root()); }
+
+void MediaLibraryWidget::reload()
+{
+  std::string error;
+  if(std::filesystem::exists(fLibrary->indexFile()) && !fLibrary->load(&error))
+    fStatus->setText(QStringLiteral("Cannot read the library: %1").arg(qs(error)));
+  fVersion = -1;
+  refreshItems();
+}
+
+QMimeData *MediaLibraryWidget::mimeData(const LibraryImage &image)
+{
+  auto mime = new QMimeData;
+  QJsonObject o{{QStringLiteral("path"), image.path},
+                {QStringLiteral("type"), toString(image.type)},
+                {QStringLiteral("frameWidth"), image.frameWidth},
+                {QStringLiteral("frameHeight"), image.frameHeight}};
+  mime->setData(QString::fromLatin1(kMimeType), QJsonDocument(o).toJson(QJsonDocument::Compact));
+  mime->setUrls({QUrl::fromLocalFile(image.path)});
+  return mime;
+}
+
+std::optional<LibraryImage> MediaLibraryWidget::fromMimeData(const QMimeData *mime)
+{
+  if(!mime || !mime->hasFormat(QString::fromLatin1(kMimeType)))
+    return std::nullopt;
+  const auto o = QJsonDocument::fromJson(mime->data(QString::fromLatin1(kMimeType))).object();
+  LibraryImage image;
+  image.path = o.value(QStringLiteral("path")).toString();
+  if(image.path.isEmpty() || !elementTypeFromString(o.value(QStringLiteral("type")).toString(), image.type))
+    return std::nullopt;
+  image.frameWidth = o.value(QStringLiteral("frameWidth")).toInt();
+  image.frameHeight = o.value(QStringLiteral("frameHeight")).toInt();
+  return image;
+}
+
+LibraryImage MediaLibraryWidget::toImage(const media::Item &item) const
+{
+  LibraryImage image;
+  image.path = qs(fLibrary->pathOf(item));
+  // sockets only become socket widgets on the back panel
+  image.type = elementTypeForWidget(qs(media::suggestWidgetType(item, item.fCategory == media::Category::kSockets)));
+  image.frameWidth = item.frameWidth();
+  image.frameHeight = item.frameHeight();
+  return image;
+}
+
+QPixmap MediaLibraryWidget::thumbnail(const media::Item &item) const
+{
+  QImage img(qs(fLibrary->thumbnailsDir() / (item.thumbnailKey() + ".png")));
+  if(img.isNull())
+  {
+    // no thumbnail yet: first frame of the image itself
+    img = QImage(qs(fLibrary->pathOf(item)));
+    if(img.isNull())
+      return {};
+    img = img.copy(0, 0, img.width(), item.frameHeight());
+  }
+  else if(item.fThumbnailFrames > 1)
+    img = img.copy(0, 0, img.width(), img.height() / item.fThumbnailFrames);
+  return QPixmap::fromImage(img.scaled(media::kThumbnailSize, media::kThumbnailSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+}
+
+void MediaLibraryWidget::refreshItems()
+{
+  if(fVersion == fLibrary->version())
+    return;
+  fVersion = fLibrary->version();
+  const QString current = fGrid->currentItem() ? fGrid->currentItem()->data(kHashRole).toString() : QString();
+  fGrid->clear();
+  for(const auto &item: fLibrary->items())
+  {
+    auto w = new QListWidgetItem(QIcon(thumbnail(item)), qs(item.key()));
+    w->setData(kHashRole, qs(item.fHash));
+    w->setToolTip(QStringLiteral("%1\n%2 · %3 x %4 · %5 frame(s)")
+                    .arg(qs(item.fFile), QString::fromLatin1(media::toString(item.fCategory)))
+                    .arg(item.frameWidth())
+                    .arg(item.frameHeight())
+                    .arg(item.fNumFrames));
+    w->setData(Qt::UserRole + 1, int(item.fCategory));
+    fGrid->addItem(w);
+    if(qs(item.fHash) == current)
+      fGrid->setCurrentItem(w);
+  }
+  applyFilter();
+  showDetails();
+}
+
+void MediaLibraryWidget::applyFilter()
+{
+  const QString search = fSearch->text().trimmed();
+  const int category = fCategory->currentData().toInt();
+  int shown = 0;
+  for(int i = 0; i < fGrid->count(); i++)
+  {
+    auto w = fGrid->item(i);
+    const bool visible = (category < 0 || w->data(Qt::UserRole + 1).toInt() == category) &&
+                         (search.isEmpty() || w->text().contains(search, Qt::CaseInsensitive));
+    w->setHidden(!visible);
+    shown += visible ? 1 : 0;
+  }
+  if(fLibrary->taskState() == media::Library::TaskState::kIdle)
+    fStatus->setText(fGrid->count() == 0
+                       ? QStringLiteral("The library is empty. Use Import Folder… to add images (library: %1).").arg(rootPath())
+                       : QStringLiteral("%1 of %2 images · drag an image onto a panel, or double-click it").arg(shown).arg(fGrid->count()));
+}
+
+std::optional<media::Item> MediaLibraryWidget::selectedItem() const
+{
+  auto w = fGrid->currentItem();
+  if(!w)
+    return std::nullopt;
+  return fLibrary->findByHash(w->data(kHashRole).toString().toStdString());
+}
+
+void MediaLibraryWidget::showDetails()
+{
+  const auto item = selectedItem();
+  for(auto b: {fCategoryButton, fFramesButton, fRevealButton, fRemoveButton})
+    b->setEnabled(item.has_value());
+  if(!item)
+  {
+    fPreview->clear();
+    fInfo->setText(QStringLiteral("Select an image to see its details."));
+    return;
+  }
+  QImage img(qs(fLibrary->pathOf(*item)));
+  if(!img.isNull())
+  {
+    img = img.copy(0, 0, img.width(), item->frameHeight());
+    fPreview->setPixmap(QPixmap::fromImage(img.scaled(200, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+  }
+  fInfo->setText(QStringLiteral("<b>%1</b><br>Category: %2<br>Image: %3 x %4<br>Frame: %5 x %6<br>Frames: %7<br>Becomes: %8<br>"
+                                "<small>From: %9</small>")
+                   .arg(qs(item->fFile).toHtmlEscaped(), QString::fromLatin1(media::toString(item->fCategory)))
+                   .arg(item->fWidth)
+                   .arg(item->fHeight)
+                   .arg(item->frameWidth())
+                   .arg(item->frameHeight())
+                   .arg(item->fNumFrames)
+                   .arg(displayName(toImage(*item).type), qs(item->fOriginalPath).toHtmlEscaped()));
+}
+
+void MediaLibraryWidget::importFolder()
+{
+  if(fLibrary->taskState() != media::Library::TaskState::kIdle)
+    return;
+  const QString start = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+  const QString folder = QFileDialog::getExistingDirectory(this, QStringLiteral("Import Images From Folder"), start);
+  if(folder.isEmpty())
+    return;
+  std::filesystem::create_directories(fLibrary->root());
+  fLibrary->startScan(toPath(folder), {fLibrary->root()});
+  fProgress = new QProgressDialog(QStringLiteral("Looking for PNG images…"), QStringLiteral("Cancel"), 0, 0, this);
+  fProgress->setWindowModality(Qt::WindowModal);
+  fProgress->setMinimumDuration(300);
+  connect(fProgress, &QProgressDialog::canceled, this, [this] { fLibrary->cancelTask(); });
+  fTimer->start();
+}
+
+void MediaLibraryWidget::pollTask()
+{
+  using State = media::Library::TaskState;
+  fLibrary->poll();
+  const auto &progress = fLibrary->progress();
+  if(fProgress)
+  {
+    fProgress->setMaximum(progress.fTotal);
+    fProgress->setValue(progress.fDone);
+  }
+
+  switch(fLibrary->taskState())
+  {
+    case State::kScanning:
+    case State::kImporting:
+      return;
+
+    case State::kIdle:  // cancelled
+      break;
+
+    case State::kScanned:
+    {
+      fTimer->stop();
+      if(fProgress)
+        fProgress->reset();
+      const auto *scan = fLibrary->lastScan();
+      const int n = scan ? scan->numToImport() : 0;
+      if(n <= 0)
+      {
+        QMessageBox::information(this, QStringLiteral("Import"),
+                                 QStringLiteral("No new images: %1 PNG file(s) found, all already in the library or duplicates.")
+                                   .arg(scan ? int(scan->fEntries.size()) : 0));
+        fLibrary->resetTask();
+        break;
+      }
+      QStringList lines;
+      for(const auto &[c, count]: scan->countByCategory())
+        lines << QStringLiteral("%1: %2").arg(QString::fromLatin1(media::toString(c))).arg(count);
+      const auto answer = QMessageBox::question(
+        this, QStringLiteral("Import"),
+        QStringLiteral("Found %1 PNG file(s) (%2) in %3.\nDuplicates: %4. Already in the library: %5.\n\n%6\n\nImport %7 image(s)? "
+                       "They are copied into the library; the originals are not changed.")
+          .arg(scan->fEntries.size())
+          .arg(formatBytes(scan->fTotalBytes), qs(scan->fFolder))
+          .arg(scan->fDuplicates)
+          .arg(scan->fAlreadyInLibrary)
+          .arg(lines.join(u'\n'))
+          .arg(n));
+      if(answer != QMessageBox::Yes)
+      {
+        fLibrary->resetTask();
+        break;
+      }
+      fLibrary->startImport();
+      fProgress = new QProgressDialog(QStringLiteral("Importing images…"), QStringLiteral("Cancel"), 0, n, this);
+      fProgress->setWindowModality(Qt::WindowModal);
+      connect(fProgress, &QProgressDialog::canceled, this, [this] { fLibrary->cancelTask(); });
+      fTimer->start();
+      return;
+    }
+
+    case State::kImported:
+    {
+      fTimer->stop();
+      if(fProgress)
+        fProgress->reset();
+      if(const auto *res = fLibrary->lastImport())
+      {
+        QString msg = QStringLiteral("%1 image(s) imported.").arg(res->fImported);
+        if(res->fSkipped > 0)
+          msg += QStringLiteral(" %1 skipped.").arg(res->fSkipped);
+        if(!res->fErrors.empty())
+          msg += QStringLiteral("\n\n%1 error(s), first: %2").arg(res->fErrors.size()).arg(qs(res->fErrors.front()));
+        QMessageBox::information(this, QStringLiteral("Import"), msg);
+      }
+      fLibrary->resetTask();
+      break;
+    }
+  }
+  fTimer->stop();
+  if(fProgress)
+  {
+    fProgress->deleteLater();
+    fProgress = nullptr;
+  }
+  refreshItems();
+  applyFilter();
+}
+
+void MediaLibraryWidget::setCategory(media::Category c)
+{
+  if(auto item = selectedItem())
+  {
+    if(auto err = fLibrary->setCategory(item->fHash, c))
+      QMessageBox::warning(this, QStringLiteral("Media Library"), qs(*err));
+    refreshItems();
+  }
+}
+
+void MediaLibraryWidget::setFrames()
+{
+  auto item = selectedItem();
+  if(!item)
+    return;
+  bool ok = false;
+  const int n = QInputDialog::getInt(this, QStringLiteral("Number of Frames"),
+                                     QStringLiteral("Frames in %1 (%2 pixels high):").arg(qs(item->fFile)).arg(item->fHeight),
+                                     item->fNumFrames, 1, item->fHeight, 1, &ok);
+  if(!ok || n == item->fNumFrames)
+    return;
+  if(item->fHeight % n != 0)
+  {
+    QMessageBox::warning(this, QStringLiteral("Number of Frames"),
+                         QStringLiteral("%1 pixels do not divide into %2 frames.").arg(item->fHeight).arg(n));
+    return;
+  }
+  if(auto err = fLibrary->setNumFrames(item->fHash, n))
+    QMessageBox::warning(this, QStringLiteral("Media Library"), qs(*err));
+  refreshItems();
+}
+
+void MediaLibraryWidget::removeSelected()
+{
+  auto item = selectedItem();
+  if(!item)
+    return;
+  if(QMessageBox::question(this, QStringLiteral("Remove from Library"),
+                           QStringLiteral("Remove %1 from the library? Only the library copy is deleted.").arg(qs(item->fFile))) !=
+     QMessageBox::Yes)
+    return;
+  if(auto err = fLibrary->remove(item->fHash))
+    QMessageBox::warning(this, QStringLiteral("Media Library"), qs(*err));
+  refreshItems();
+}
+
+void MediaLibraryWidget::revealSelected()
+{
+  auto item = selectedItem();
+  if(!item)
+    return;
+  const QString path = qs(fLibrary->pathOf(*item));
+#if defined(Q_OS_MACOS)
+  QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-R"), path});
+#else
+  QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+#endif
+}
+
+std::optional<LibraryImage> MediaLibraryWidget::pick(QWidget *parent, const QString &title, std::optional<ElementType> filter)
+{
+  QDialog dialog(parent);
+  dialog.setWindowTitle(title);
+  dialog.resize(900, 560);
+  auto v = new QVBoxLayout(&dialog);
+  auto lib = new MediaLibraryWidget(&dialog);
+  if(filter)
+    if(auto c = categoryFor(*filter))
+      lib->fCategory->setCurrentIndex(lib->fCategory->findData(int(*c)));
+  v->addWidget(lib, 1);
+  auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Choose"));
+  v->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  connect(lib, &MediaLibraryWidget::imageActivated, &dialog, &QDialog::accept);
+  auto ok = buttons->button(QDialogButtonBox::Ok);
+  ok->setEnabled(false);
+  connect(lib->fGrid, &QListWidget::currentItemChanged, ok, [ok](QListWidgetItem *c) { ok->setEnabled(c != nullptr); });
+  if(dialog.exec() != QDialog::Accepted)
+    return std::nullopt;
+  auto item = lib->selectedItem();
+  if(!item)
+    return std::nullopt;
+  return lib->toImage(*item);
+}
+
+} // namespace recreate

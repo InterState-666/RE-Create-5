@@ -18,6 +18,17 @@ add_library(miniz STATIC third_party/miniz/miniz_unix_mode.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
 set_target_properties(miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# stb (public domain / MIT) and nlohmann/json (MIT), used by the media library from re-edit
+add_library(stb_image STATIC third_party/stb/stb.cpp)
+target_include_directories(stb_image PUBLIC third_party/stb)
+set_target_properties(stb_image PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# re-edit's media library (Apache 2.0), unchanged: shared with RE Edit (same folder and index)
+add_library(reedit_media STATIC third_party/re-edit/re/edit/MediaLibrary.h third_party/re-edit/re/edit/MediaLibrary.cpp)
+target_include_directories(reedit_media PUBLIC third_party/re-edit third_party/re-edit/re/edit third_party/nlohmann)
+target_link_libraries(reedit_media PUBLIC stb_image)
+target_compile_features(reedit_media PUBLIC cxx_std_17)
+
 # Everything except the UI, so tests can link it
 add_library(recreate_core STATIC
   src/Element.h src/Element.cpp
@@ -27,7 +38,7 @@ add_library(recreate_core STATIC
   resources/templates.qrc
 )
 target_include_directories(recreate_core PUBLIC src)
-target_link_libraries(recreate_core PUBLIC Qt6::Core Qt6::Gui PRIVATE miniz)
+target_link_libraries(recreate_core PUBLIC Qt6::Core Qt6::Gui reedit_media PRIVATE miniz)
 
 # app icon (drawn by tools/make_icon.py)
 set(RECREATE_ICNS "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon/RECreate.icns")
@@ -36,6 +47,7 @@ set_source_files_properties("${RECREATE_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATIO
 qt_add_executable(RECreate MACOSX_BUNDLE
   src/main.cpp
   src/MainWindow.h src/MainWindow.cpp
+  src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp
   resources/icon.qrc
   "${RECREATE_ICNS}"
 )
@@ -55,6 +67,12 @@ qt_add_executable(test_generator tests/test_generator.cpp)
 target_link_libraries(test_generator PRIVATE recreate_core miniz Qt6::Test)
 target_compile_definitions(test_generator PRIVATE RECREATE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME test_generator COMMAND test_generator)
+
+# re-edit's own media library tests, unchanged
+add_executable(test_reedit_media tests/re-edit/TestMediaLibrary.cpp tests/gtest-shim/main.cpp)
+target_include_directories(test_reedit_media PRIVATE tests/gtest-shim)
+target_link_libraries(test_reedit_media PRIVATE reedit_media)
+add_test(NAME test_reedit_media COMMAND test_reedit_media)
 set_tests_properties(test_generator PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # With Lua installed: load the Lua files of a project with elements and check that they agree with each other

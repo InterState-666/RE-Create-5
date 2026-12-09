@@ -61,6 +61,10 @@ struct Element
 QString imageKey(const QString &path);
 // Number of frames from a file name ("Knob_01_63frames.png" -> 63), 1 if none
 int numFramesFromFileName(const QString &fileName);
+// Element type for a widget type suggested by the media library (re-edit's suggestWidgetType: "analog_knob",
+// "sequence_fader", "cv_input_socket", "panel_background", ...); decal for anything else
+ElementType elementTypeForWidget(const QString &widgetType);
+
 // First unused name "<prefix><n>" for a new element of this type
 QString nextElementName(ElementType t, const QList<Element> &existing);
 
