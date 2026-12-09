@@ -338,6 +338,16 @@ private slots:
     QVERIFY(display_lua.contains(QStringLiteral("function draw_GainDisplay(property_values, display_info, dirty_rect)")));
     QVERIFY(display_lua.contains(QStringLiteral("\"LCD font\"")));
     QVERIFY(byPath.contains(QStringLiteral("GUI2D/GainLabel.png")));
+    {
+      // RE2DRender wants sizes in multiples of 5
+      QImage labelImage;
+      QVERIFY(labelImage.loadFromData(byPath.value(QStringLiteral("GUI2D/GainLabel.png"))));
+      QCOMPARE(labelImage.width() % 5, 0);
+      QCOMPARE(labelImage.height() % 5, 0);
+      REInfo odd = info;
+      odd.elements.last().width = 302;
+      QVERIFY(Generator(odd).elementErrors().join(u' ').contains(QStringLiteral("multiples of 5")));
+    }
     QImage img;
     QVERIFY(img.loadFromData(byPath.value(QStringLiteral("GUI2D/GainDisplay.png"))));
     QCOMPARE(img.size(), QSize(300, 90));

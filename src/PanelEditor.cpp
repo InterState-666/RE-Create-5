@@ -169,6 +169,9 @@ protected:
     }
     w = qMin(w, fItem->fPanelSize.width() - int(fItem->pos().x()));
     h = qMin(h, fItem->fPanelSize.height() - int(fItem->pos().y()));
+    // multiples of 5: Reason draws the panels at 5 x
+    w = qMax(5, w / 5 * 5);
+    h = qMax(5, h / 5 * 5);
     fItem->setSize(QSize(w, h));
     setPos(w, h);
     fItem->fEditor->showSizeTip(QSize(w, h));
@@ -1148,8 +1151,12 @@ void PanelEditor::setSize(int w, int h)
   if(i < 0 || !isResizable(fElements[i].type))
     return;
   const QSize original = firstFrame(fElements[i].imagePath()).size();
-  w = qMax(1, w);
-  h = qMax(1, h);
+  // multiples of 5 (Reason draws the panels at 5 x), unless it is the image's own size
+  if(QSize(w, h) != original)
+  {
+    w = qMax(5, (w + 2) / 5 * 5);
+    h = qMax(5, (h + 2) / 5 * 5);
+  }
   edit([w, h, original](Element &e) {
     // at the size of the image: no resized copy
     if(QSize(w, h) == original)

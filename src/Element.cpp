@@ -313,7 +313,9 @@ QImage renderLabel(const Element &e)
   const QString text = e.text.isEmpty() ? e.name : e.text;
   const QFontMetrics fm(f);
   const QRect bounds = fm.boundingRect(QRect(0, 0, 4000, 4000), Qt::AlignLeft | Qt::AlignTop, text);
-  QImage img(qMax(1, bounds.width() + 4), qMax(1, bounds.height() + 2), QImage::Format_ARGB32);
+  // RE2DRender wants image sizes in multiples of 5 (hi-res pixels: 1 pixel at 1x)
+  auto five = [](int v) { return qMax(5, (v + 4) / 5 * 5); };
+  QImage img(five(bounds.width() + 4), five(bounds.height() + 2), QImage::Format_ARGB32);
   img.fill(Qt::transparent);
   QPainter p(&img);
   p.setRenderHint(QPainter::TextAntialiasing);

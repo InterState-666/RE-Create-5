@@ -339,6 +339,12 @@ void Generator::buildElements()
       error(QStringLiteral("size %1 x %2 is not valid.").arg(e.width).arg(e.height));
       continue;
     }
+    if((resized || e.type == ElementType::readout) && (e.width % 5 != 0 || e.height % 5 != 0))
+    {
+      error(QStringLiteral("size %1 x %2: width and height must be multiples of 5 (Reason's panels are drawn at 5 x).")
+              .arg(e.width).arg(e.height));
+      continue;
+    }
     if(resized)
     {
       frameWidth = e.width;
