@@ -1,7 +1,9 @@
 #include "Element.h"
 
 #include <QFileInfo>
+#include <QImage>
 #include <QRegularExpression>
+#include <cstring>
 
 namespace recreate {
 
@@ -191,6 +193,33 @@ ElementType elementTypeForWidget(const QString &w)
   if(w == QStringLiteral("panel_background"))
     return ElementType::background;
   return ElementType::decal;
+}
+
+bool isResizable(ElementType t) { return !isSocket(t) && t != ElementType::background; }
+
+QString resizedImageKey(const QString &key, int width, int height)
+{
+  static const QRegularExpression re(QStringLiteral("^(.*?)(_?\\d+_?frames)$"), QRegularExpression::CaseInsensitiveOption);
+  const QString size = QStringLiteral("_%1x%2").arg(width).arg(height);
+  const auto m = re.match(key);
+  return m.hasMatch() ? m.captured(1) + size + m.captured(2) : key + size;
+}
+
+QImage resizeFilmstrip(const QImage &strip, int frames, int width, int height)
+{
+  frames = qMax(1, frames);
+  const int fh = strip.height() / frames;
+  QImage out(width, height * frames, QImage::Format_ARGB32);
+  out.fill(Qt::transparent);
+  for(int i = 0; i < frames; i++)
+  {
+    const QImage frame = strip.copy(0, i * fh, strip.width(), fh)
+                           .scaled(width, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                           .convertToFormat(QImage::Format_ARGB32);
+    for(int y = 0; y < height; y++)
+      std::memcpy(out.scanLine(i * height + y), frame.constScanLine(y), size_t(width) * 4);
+  }
+  return out;
 }
 
 QString nextElementName(ElementType t, const QList<Element> &existing)

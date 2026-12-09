@@ -90,6 +90,9 @@ private:
   QMap<QString, QString> fImageSources;  // image key -> file of the images added by elements
   QMap<Panel, QString> fBackgrounds;     // panel -> file replacing the generated background
   QMap<QString, QString> fElementKeys;   // element name -> image key
+  QMap<QString, QSize> fResized;         // image key -> frame size of a resized copy of fImageSources[key]
+  mutable QMap<QString, QByteArray> fResizedPng;
+  QByteArray imageBytes(const QString &key) const;
   QStringList fDeviceMembers, fDeviceInit, fDeviceRender;  // C++ stubs (Device.h / Device.cpp)
 };
 

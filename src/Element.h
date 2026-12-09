@@ -50,11 +50,14 @@ struct Element
   int x = 0;      // offset on the panel, in hi-res pixels
   int y = 0;
   QString image;  // PNG file (file system or Qt resource path); empty for defaultImage(type)
+  int width = 0;  // size of one frame on the panel; 0 x 0: the image's own size (otherwise a resized copy is written)
+  int height = 0;
 
   QString imagePath() const { return image.isEmpty() ? defaultImage(type) : image; }
   bool operator==(const Element &o) const
   {
-    return type == o.type && name == o.name && panel == o.panel && x == o.x && y == o.y && image == o.image;
+    return type == o.type && name == o.name && panel == o.panel && x == o.x && y == o.y && image == o.image &&
+           width == o.width && height == o.height;
   }
 };
 
@@ -65,6 +68,13 @@ int numFramesFromFileName(const QString &fileName);
 // Element type for a widget type suggested by the media library (re-edit's suggestWidgetType: "analog_knob",
 // "sequence_fader", "cv_input_socket", "panel_background", ...); decal for anything else
 ElementType elementTypeForWidget(const QString &widgetType);
+
+// true for the types whose image can be resized (not sockets, whose graphics Reason expects as is, nor backgrounds)
+bool isResizable(ElementType t);
+// Image key of a resized copy: Knob_01_63frames at 90 x 100 -> Knob_01_90x100_63frames (frame count stays last)
+QString resizedImageKey(const QString &key, int width, int height);
+// Filmstrip with every frame resized to width x height (smooth)
+QImage resizeFilmstrip(const QImage &strip, int frames, int width, int height);
 
 // First unused name "<prefix><n>" for a new element of this type
 QString nextElementName(ElementType t, const QList<Element> &existing);

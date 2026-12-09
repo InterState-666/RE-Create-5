@@ -11,6 +11,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QGraphicsLineItem;
 class QGraphicsPixmapItem;
 class QGraphicsScene;
 class QLabel;
@@ -46,6 +47,10 @@ public:
   // Properties of the selected element (the window docks it)
   QWidget *propertiesWidget() const { return fProps; }
 
+  enum class Align { left, hcenter, right, top, vcenter, bottom, distributeH, distributeV };
+  // Aligns the selected elements (to the panel when only one is selected)
+  void align(Align how);
+
   int gridSize() const;
   // Point snapped to the grid (when snapping is on)
   QPoint snap(QPoint p) const;
@@ -57,6 +62,18 @@ signals:
 private:
   friend class PanelView;
   friend class ElementItem;
+  friend class ResizeHandle;
+
+  QSize elementSize(const Element &e);
+  bool canResize(int index) const;
+  bool lockAspect() const;
+  // Snaps the rectangle of the dragged element to the edges/centers of the others (shows the guides)
+  QPoint guideSnap(int index, QRect r);
+  void hideGuides();
+  void showSizeTip(QSize size);
+  void resized(int index, QSize size);
+  QList<int> selectedIndexes() const;
+  void setSize(int w, int h);
 
   void rebuildScene();
   void updateProperties();
@@ -83,6 +100,9 @@ private:
   QPushButton *fFit{};
   PanelView *fView{};
   QGraphicsScene *fScene{};
+  QGraphicsLineItem *fGuideV{};
+  QGraphicsLineItem *fGuideH{};
+  QToolButton *fAlign{};
 
   // properties
   QWidget *fProps{};
@@ -91,6 +111,10 @@ private:
   QComboBox *fElementPanel{};
   QSpinBox *fX{};
   QSpinBox *fY{};
+  QSpinBox *fW{};
+  QSpinBox *fH{};
+  QCheckBox *fLockAspect{};
+  QPushButton *fOriginalSize{};
   QLabel *fImage{};
   QPushButton *fFromLibrary{};
   QPushButton *fFromFile{};

@@ -65,6 +65,11 @@ QByteArray projectFileContent(const REInfo &info, const Generator &generator, co
                   {QStringLiteral("panel"), toString(e.panel)},
                   {QStringLiteral("x"), e.x},
                   {QStringLiteral("y"), e.y}};
+    if(e.width > 0 && e.height > 0)
+    {
+      o.insert(QStringLiteral("width"), e.width);
+      o.insert(QStringLiteral("height"), e.height);
+    }
     if(!e.image.isEmpty())
     {
       // the copy in the project (portable), and where it came from
@@ -127,10 +132,15 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
       e.name = o.value(QStringLiteral("name")).toString();
       e.x = o.value(QStringLiteral("x")).toInt();
       e.y = o.value(QStringLiteral("y")).toInt();
+      e.width = o.value(QStringLiteral("width")).toInt();
+      e.height = o.value(QStringLiteral("height")).toInt();
       // the copy in the project first, then the original
       const QString copy = o.value(QStringLiteral("image")).toString();
       const QString source = o.value(QStringLiteral("source")).toString();
-      if(!copy.isEmpty() && QFile::exists(dir.filePath(copy)))
+      // a resized element is resized again from its original (better quality), when it is still there
+      if(e.width > 0 && !source.isEmpty() && (source.startsWith(u':') || QFile::exists(source)))
+        e.image = source;
+      else if(!copy.isEmpty() && QFile::exists(dir.filePath(copy)))
         e.image = QDir::cleanPath(dir.filePath(copy));
       else if(!source.isEmpty())
       {

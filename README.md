@@ -63,17 +63,28 @@ after changing the names, type or size.
 
 ## Panel editor
 
-The window is laid out around the editor: the panel in the middle, the Media Library on the left, the selected
-element and the device form on the right (all docks can be moved, closed from the View menu, and the layout is
+The window is laid out around the editor: the panel in the middle, the selected element and the device form on the
+left, the Media Library on the right (all docks can be moved, closed from the View menu, and the layout is
 remembered). The **Panels** tab is an editor: pick a panel (front, back, folded), drag images from the Media Library onto it
 (or double-click them, or use **Add Element**), move elements with the mouse or the arrow keys (Shift: 10 grid
 steps), snap to a grid, select several with a rubber band, and edit the selected element in the Element panel (name, type,
 panel, position, image from the library or a file). Delete removes the selection, ⌘Z / ⇧⌘Z undo and redo every
 change, ⌘ + mouse wheel zooms. Elements with a problem are outlined in red and the problem is shown next to them.
 
+**Resize** an element with the square handle at its bottom right corner, or type its width and height in the
+Element panel. Proportions are kept while **Lock proportions** is on (hold Shift while dragging to do the opposite);
+**Original Size** goes back to the image's own size. The generated project gets a resized copy of the image (every
+frame of a filmstrip is resized, the copy is named like `Knob_01_90x100_63frames`), the original stays in the media
+library. Sockets and backgrounds keep their size, because Reason draws them at a fixed size.
+
+**Align** (toolbar) lines up the selected elements on their left edges, centers or right edges, top edges,
+middles or bottom edges, or spreads three or more evenly (Distribute Horizontally / Vertically). With one element
+selected it aligns to the panel. While dragging an element, magenta guides appear when its edges or center line up
+with another element's edges or center, or with the middle of the panel, and it snaps to them.
+
 ## Media library
 
-The **Media Library** panel (left side; View > Media Library, ⌘L) is RE Edit's media library: the same folder
+The **Media Library** panel (right side; View > Media Library, ⌘L) is RE Edit's media library: the same folder
 (`~/Library/Application Support/RE Edit/Media Library`) and index, so images imported in either app show up in
 both. **Import Folder…** copies the PNG images of a folder into it (sorted into categories, de-duplicated, frame
 counts read from the file names). Select an image to see its details, change its category or frame count, or

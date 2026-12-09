@@ -26,6 +26,9 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QToolButton>
+#include <QGraphicsLineItem>
+#include <algorithm>
+#include <cmath>
 #include <QVBoxLayout>
 
 namespace recreate {
@@ -48,28 +51,41 @@ constexpr int kNudgeMerge = 1;
 class ElementItem : public QGraphicsPixmapItem
 {
 public:
-  ElementItem(PanelEditor *editor, int index, const QPixmap &pixmap, QSize panelSize)
-    : QGraphicsPixmapItem(pixmap), fEditor(editor), fIndex(index), fPanelSize(panelSize)
+  ElementItem(PanelEditor *editor, int index, const QString &name, const QImage &frame, QSize size, QSize panelSize)
+    : fEditor(editor), fIndex(index), fName(name), fFrame(frame), fPanelSize(panelSize)
   {
     setFlags(ItemIsMovable | ItemIsSelectable | ItemSendsGeometryChanges);
     setCursor(Qt::OpenHandCursor);
     setTransformationMode(Qt::SmoothTransformation);
+    setSize(size);
   }
 
   int index() const { return fIndex; }
+  const QString &name() const { return fName; }
+  QSize size() const { return fSize; }
+
+  // shown at this size (the generated image is resized the same way)
+  void setSize(QSize size)
+  {
+    fSize = size;
+    setPixmap(QPixmap::fromImage(fFrame.size() == size ? fFrame : fFrame.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)));
+  }
 
 protected:
   QVariant itemChange(GraphicsItemChange change, const QVariant &value) override
   {
     if(change == ItemPositionChange)
     {
-      // snapped to the grid and kept on the panel
+      // snapped to the grid, then to the other elements (guides), and kept on the panel
       QPoint p = fEditor->snap(value.toPointF().toPoint());
-      const QSize s = pixmap().size();
-      p.setX(qBound(0, p.x(), qMax(0, fPanelSize.width() - s.width())));
-      p.setY(qBound(0, p.y(), qMax(0, fPanelSize.height() - s.height())));
+      if(scene() && scene()->mouseGrabberItem() == this && scene()->selectedItems().size() <= 1)
+        p = fEditor->guideSnap(fIndex, QRect(p, fSize));
+      p.setX(qBound(0, p.x(), qMax(0, fPanelSize.width() - fSize.width())));
+      p.setY(qBound(0, p.y(), qMax(0, fPanelSize.height() - fSize.height())));
       return QPointF(p);
     }
+    if(change == ItemPositionHasChanged || change == ItemSelectedHasChanged)
+      updateHandle();
     return QGraphicsPixmapItem::itemChange(change, value);
   }
 
@@ -84,16 +100,97 @@ protected:
   {
     QGraphicsPixmapItem::mouseReleaseEvent(e);
     setCursor(Qt::OpenHandCursor);
+    fEditor->hideGuides();
     if(pos().toPoint() != fStart)
       fEditor->moved(fIndex, pos().toPoint());
   }
 
+public:
+  void updateHandle();
+
 private:
   PanelEditor *fEditor;
   int fIndex;
+  QString fName;
+  QImage fFrame;
+  QSize fSize;
   QSize fPanelSize;
   QPoint fStart;
+  class ResizeHandle *fHandle{};
+  friend class ResizeHandle;
 };
+
+// Square at the bottom right corner of the selected element: drag it to resize (keeps the proportions unless
+// "Lock proportions" is off or Shift is held)
+class ResizeHandle : public QGraphicsRectItem
+{
+public:
+  explicit ResizeHandle(ElementItem *item) : QGraphicsRectItem(-6, -6, 12, 12, item), fItem(item)
+  {
+    setFlag(ItemIgnoresTransformations);  // same size on screen at any zoom
+    setBrush(Qt::white);
+    setPen(QPen(QColor(0x1e, 0x88, 0xe5), 2));
+    setCursor(Qt::SizeFDiagCursor);
+    setZValue(10);
+    setAcceptedMouseButtons(Qt::LeftButton);
+  }
+
+protected:
+  void mousePressEvent(QGraphicsSceneMouseEvent *e) override
+  {
+    fStart = fItem->size();
+    e->accept();
+  }
+
+  void mouseMoveEvent(QGraphicsSceneMouseEvent *e) override
+  {
+    const QPointF local = e->scenePos() - fItem->pos();
+    int w = qMax(4, int(std::lround(local.x())));
+    int h = qMax(4, int(std::lround(local.y())));
+    const bool keep = fItem->fEditor->lockAspect() != bool(e->modifiers() & Qt::ShiftModifier);
+    if(keep && fStart.width() > 0 && fStart.height() > 0)
+    {
+      // follow the larger change, keep the proportions
+      const double sx = double(w) / fStart.width(), sy = double(h) / fStart.height();
+      const double sc = std::max(sx, sy);
+      w = qMax(4, int(std::lround(fStart.width() * sc)));
+      h = qMax(4, int(std::lround(fStart.height() * sc)));
+    }
+    else
+    {
+      const QPoint snapped = fItem->fEditor->snap(QPoint(w, h));
+      w = qMax(4, snapped.x());
+      h = qMax(4, snapped.y());
+    }
+    w = qMin(w, fItem->fPanelSize.width() - int(fItem->pos().x()));
+    h = qMin(h, fItem->fPanelSize.height() - int(fItem->pos().y()));
+    fItem->setSize(QSize(w, h));
+    setPos(w, h);
+    fItem->fEditor->showSizeTip(QSize(w, h));
+  }
+
+  void mouseReleaseEvent(QGraphicsSceneMouseEvent *) override
+  {
+    if(fItem->size() != fStart)
+      fItem->fEditor->resized(fItem->index(), fItem->size());
+  }
+
+private:
+  ElementItem *fItem;
+  QSize fStart;
+};
+
+void ElementItem::updateHandle()
+{
+  const bool show = isSelected() && fEditor->canResize(fIndex) && scene() && scene()->selectedItems().size() == 1;
+  if(show && !fHandle)
+    fHandle = new ResizeHandle(this);
+  if(fHandle)
+  {
+    fHandle->setVisible(show);
+    fHandle->setPos(fSize.width(), fSize.height());
+  }
+}
 
 //------------------------------------------------------------------------
 // PanelView
@@ -205,6 +302,34 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   }
   bar->addWidget(fPanel);
   bar->addWidget(fAdd);
+  fAlign = new QToolButton;
+  fAlign->setText(QStringLiteral("Align"));
+  fAlign->setToolTip(QStringLiteral("Align the selected elements (a single element aligns to the panel)"));
+  fAlign->setPopupMode(QToolButton::InstantPopup);
+  {
+    auto m = new QMenu(fAlign);
+    const std::pair<const char *, Align> items[] = {
+      {"Align Left Edges", Align::left}, {"Align Horizontal Centers", Align::hcenter},
+      {"Align Right Edges", Align::right}, {nullptr, Align::left},
+      {"Align Top Edges", Align::top}, {"Align Vertical Centers", Align::vcenter},
+      {"Align Bottom Edges", Align::bottom}, {nullptr, Align::left},
+      {"Distribute Horizontally", Align::distributeH}, {"Distribute Vertically", Align::distributeV}};
+    for(auto [label, how]: items)
+    {
+      if(!label)
+        m->addSeparator();
+      else
+        m->addAction(QString::fromUtf8(label), this, [this, how = how] { align(how); });
+    }
+    connect(m, &QMenu::aboutToShow, this, [this, m] {
+      const auto n = selectedIndexes().size();
+      const auto actions = m->actions();
+      for(int i = 0; i < actions.size(); ++i)
+        actions[i]->setEnabled(i < actions.size() - 2 ? n >= 1 : n >= 3);
+    });
+    fAlign->setMenu(m);
+  }
+  bar->addWidget(fAlign);
   bar->addStretch();
   bar->addWidget(fSnap);
   bar->addWidget(fGrid);
@@ -229,6 +354,25 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
     s->setRange(0, 4000);
     s->setKeyboardTracking(false);
   }
+  fW = new QSpinBox;
+  fH = new QSpinBox;
+  for(auto s: {fW, fH})
+  {
+    s->setRange(1, 4000);
+    s->setSuffix(QStringLiteral(" px"));
+    s->setKeyboardTracking(false);
+  }
+  fLockAspect = new QCheckBox(QStringLiteral("Lock proportions"));
+  fLockAspect->setChecked(QSettings().value(QStringLiteral("editor/lockAspect"), true).toBool());
+  fOriginalSize = new QPushButton(QStringLiteral("Original Size"));
+  fOriginalSize->setToolTip(QStringLiteral("Use the image at its own size"));
+  auto sizeRow = new QHBoxLayout;
+  sizeRow->addWidget(fW);
+  sizeRow->addWidget(new QLabel(QStringLiteral("×")));
+  sizeRow->addWidget(fH);
+  auto sizeOptions = new QHBoxLayout;
+  sizeOptions->addWidget(fLockAspect);
+  sizeOptions->addWidget(fOriginalSize);
   fImage = new QLabel;
   fImage->setWordWrap(true);
   fFromLibrary = new QPushButton(QStringLiteral("From Library…"));
@@ -247,6 +391,8 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   form->addRow(QStringLiteral("Panel"), fElementPanel);
   form->addRow(QStringLiteral("X"), fX);
   form->addRow(QStringLiteral("Y"), fY);
+  form->addRow(QStringLiteral("Size"), sizeRow);
+  form->addRow(sizeOptions);
   form->addRow(QStringLiteral("Image"), fImage);
   form->addRow(imageButtons);
   form->addRow(fElementErrors);
@@ -272,6 +418,9 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   connect(fScene, &QGraphicsScene::selectionChanged, this, [this] {
     if(fUpdating)
       return;
+    for(auto item: fScene->items())
+      if(auto e = dynamic_cast<ElementItem *>(item))
+        e->updateHandle();
     const auto items = fScene->selectedItems();
     fSelected.clear();
     if(!items.isEmpty())
@@ -294,6 +443,8 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
         e.panel = Panel::back;
       if(t == ElementType::background)
         e.x = e.y = 0;
+      if(!isResizable(t))
+        e.width = e.height = 0;
     }, QStringLiteral("Change Element Type"));
   });
   connect(fElementPanel, &QComboBox::activated, this, [this] {
@@ -308,6 +459,22 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   connect(fY, &QSpinBox::valueChanged, this, [this](int y) {
     if(!fUpdating)
       edit([y](Element &e) { e.y = y; }, QStringLiteral("Move Element"));
+  });
+  connect(fW, &QSpinBox::valueChanged, this, [this](int w) {
+    if(fUpdating || selectedIndex() < 0)
+      return;
+    const QSize cur = elementSize(fElements[selectedIndex()]);
+    setSize(w, fLockAspect->isChecked() && cur.width() > 0 ? int(std::lround(double(w) * cur.height() / cur.width())) : cur.height());
+  });
+  connect(fH, &QSpinBox::valueChanged, this, [this](int h) {
+    if(fUpdating || selectedIndex() < 0)
+      return;
+    const QSize cur = elementSize(fElements[selectedIndex()]);
+    setSize(fLockAspect->isChecked() && cur.height() > 0 ? int(std::lround(double(h) * cur.width() / cur.height())) : cur.width(), h);
+  });
+  connect(fLockAspect, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("editor/lockAspect"), on); });
+  connect(fOriginalSize, &QPushButton::clicked, this, [this] {
+    edit([](Element &e) { e.width = e.height = 0; }, QStringLiteral("Resize Element"));
   });
   connect(fFromLibrary, &QPushButton::clicked, this, [this] { chooseImage(true); });
   connect(fFromFile, &QPushButton::clicked, this, [this] { chooseImage(false); });
@@ -414,7 +581,13 @@ void PanelEditor::rebuildScene()
   if(!fGenerator || fPanel->count() == 0)
     return;
   fUpdating = true;
+  // the selection is kept (several elements stay selected after aligning or moving them)
+  QStringList keep;
+  for(auto item: fScene->selectedItems())
+    if(auto e = dynamic_cast<ElementItem *>(item))
+      keep << e->name();
   fScene->clear();
+  fGuideV = fGuideH = nullptr;
   const Panel panel = currentPanel();
   const QSize size(fGenerator->width(), fGenerator->height(panel));
   fScene->setSceneRect(0, 0, size.width(), size.height());
@@ -434,7 +607,7 @@ void PanelEditor::rebuildScene()
       img = QImage(100, 100, QImage::Format_ARGB32);
       img.fill(QColor(255, 0, 0, 80));
     }
-    auto item = new ElementItem(this, i, QPixmap::fromImage(img), size);
+    auto item = new ElementItem(this, i, e.name, img, elementSize(e), size);
     item->setPos(e.x, e.y);
     item->setToolTip(QStringLiteral("%1 (%2)").arg(e.name, displayName(e.type)));
     fScene->addItem(item);
@@ -450,11 +623,201 @@ void PanelEditor::rebuildScene()
         break;
       }
     }
-    if(e.name == fSelected)
+    if(e.name == fSelected || keep.contains(e.name))
       item->setSelected(true);
+  }
+  for(auto item: fScene->items())
+    if(auto e = dynamic_cast<ElementItem *>(item))
+      e->updateHandle();
+
+  // alignment guides (shown while dragging)
+  QPen guide(QColor(0xe9, 0x1e, 0x63), 1);
+  guide.setCosmetic(true);
+  guide.setStyle(Qt::DashLine);
+  fGuideV = fScene->addLine(0, 0, 0, size.height(), guide);
+  fGuideH = fScene->addLine(0, 0, size.width(), 0, guide);
+  for(auto g: {fGuideV, fGuideH})
+  {
+    g->setZValue(20);
+    g->hide();
   }
   fUpdating = false;
   updateProperties();
+}
+
+QSize PanelEditor::elementSize(const Element &e)
+{
+  if(isResizable(e.type) && e.width > 0 && e.height > 0)
+    return {e.width, e.height};
+  const QImage img = firstFrame(e.imagePath());
+  return img.isNull() ? QSize(100, 100) : img.size();
+}
+
+bool PanelEditor::canResize(int index) const
+{
+  return index >= 0 && index < fElements.size() && isResizable(fElements[index].type);
+}
+
+bool PanelEditor::lockAspect() const { return fLockAspect->isChecked(); }
+
+QPoint PanelEditor::guideSnap(int index, QRect r)
+{
+  // edges and centers of the other elements on this panel, and the panel's center lines
+  const double threshold = 8.0 / std::max(0.01, fView->transform().m11());  // 8 screen pixels
+  QList<int> xs{fGenerator->width() / 2}, ys{fGenerator->height(currentPanel()) / 2};
+  for(int i = 0; i < fElements.size(); i++)
+  {
+    const auto &e = fElements[i];
+    if(i == index || e.panel != currentPanel() || e.type == ElementType::background)
+      continue;
+    const QRect o(QPoint(e.x, e.y), elementSize(e));
+    xs << o.left() << o.center().x() << o.left() + o.width();
+    ys << o.top() << o.center().y() << o.top() + o.height();
+  }
+  auto best = [threshold](const QList<int> &lines, std::initializer_list<int> mine, int &delta, int &at) {
+    double bestDist = threshold + 1;
+    for(int m: mine)
+      for(int l: lines)
+        if(std::abs(l - m) < bestDist)
+        {
+          bestDist = std::abs(l - m);
+          delta = l - m;
+          at = l;
+        }
+    return bestDist <= threshold;
+  };
+  int dx = 0, dy = 0, gx = 0, gy = 0;
+  const bool snapX = best(xs, {r.left(), r.center().x(), r.left() + r.width()}, dx, gx);
+  const bool snapY = best(ys, {r.top(), r.center().y(), r.top() + r.height()}, dy, gy);
+  if(fGuideV)
+  {
+    fGuideV->setVisible(snapX);
+    fGuideV->setLine(gx, 0, gx, fGenerator->height(currentPanel()));
+  }
+  if(fGuideH)
+  {
+    fGuideH->setVisible(snapY);
+    fGuideH->setLine(0, gy, fGenerator->width(), gy);
+  }
+  return r.topLeft() + QPoint(snapX ? dx : 0, snapY ? dy : 0);
+}
+
+void PanelEditor::hideGuides()
+{
+  for(auto g: {fGuideV, fGuideH})
+    if(g)
+      g->hide();
+}
+
+void PanelEditor::showSizeTip(QSize size)
+{
+  fW->blockSignals(true);
+  fH->blockSignals(true);
+  fW->setValue(size.width());
+  fH->setValue(size.height());
+  fW->blockSignals(false);
+  fH->blockSignals(false);
+}
+
+void PanelEditor::resized(int index, QSize size)
+{
+  if(index < 0 || index >= fElements.size())
+    return;
+  QList<Element> elements = fElements;
+  const bool original = size == firstFrame(elements[index].imagePath()).size();
+  elements[index].width = original ? 0 : size.width();
+  elements[index].height = original ? 0 : size.height();
+  fSelected = elements[index].name;
+  apply(elements, QStringLiteral("Resize Element"));
+}
+
+QList<int> PanelEditor::selectedIndexes() const
+{
+  QList<int> l;
+  for(auto item: fScene->selectedItems())
+    if(auto e = dynamic_cast<ElementItem *>(item))
+      l << e->index();
+  if(l.isEmpty() && selectedIndex() >= 0)
+    l << selectedIndex();
+  std::sort(l.begin(), l.end());
+  return l;
+}
+
+void PanelEditor::align(Align how)
+{
+  const QList<int> sel = selectedIndexes();
+  if(sel.isEmpty())
+    return;
+  QList<Element> elements = fElements;
+  auto rect = [this, &elements](int i) { return QRect(QPoint(elements[i].x, elements[i].y), elementSize(elements[i])); };
+
+  // reference: the selection's bounds, or the panel for a single element
+  QRect bounds;
+  if(sel.size() == 1)
+    bounds = QRect(0, 0, fGenerator->width(), fGenerator->height(currentPanel()));
+  else
+    for(int i: sel)
+      bounds = bounds.isNull() ? rect(i) : bounds.united(rect(i));
+
+  if(how == Align::distributeH || how == Align::distributeV)
+  {
+    if(sel.size() < 3)
+      return;
+    const bool h = how == Align::distributeH;
+    QList<int> order = sel;
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return h ? elements[a].x < elements[b].x : elements[a].y < elements[b].y; });
+    int total = 0;
+    for(int i: order)
+      total += h ? rect(i).width() : rect(i).height();
+    const int span = h ? bounds.width() : bounds.height();
+    const double gap = double(span - total) / (order.size() - 1);
+    double at = h ? bounds.left() : bounds.top();
+    for(int i: order)
+    {
+      (h ? elements[i].x : elements[i].y) = int(std::lround(at));
+      at += (h ? rect(i).width() : rect(i).height()) + gap;
+    }
+  }
+  else
+  {
+    for(int i: sel)
+    {
+      const QRect r = rect(i);
+      switch(how)
+      {
+        case Align::left: elements[i].x = bounds.left(); break;
+        case Align::hcenter: elements[i].x = bounds.left() + (bounds.width() - r.width()) / 2; break;
+        case Align::right: elements[i].x = bounds.left() + bounds.width() - r.width(); break;
+        case Align::top: elements[i].y = bounds.top(); break;
+        case Align::vcenter: elements[i].y = bounds.top() + (bounds.height() - r.height()) / 2; break;
+        case Align::bottom: elements[i].y = bounds.top() + bounds.height() - r.height(); break;
+        default: break;
+      }
+    }
+  }
+  const QString selected = fSelected;
+  apply(elements, sel.size() == 1 ? QStringLiteral("Align to Panel") : QStringLiteral("Align Elements"));
+  fSelected = selected;
+}
+
+void PanelEditor::setSize(int w, int h)
+{
+  const int i = selectedIndex();
+  if(i < 0 || !isResizable(fElements[i].type))
+    return;
+  const QSize original = firstFrame(fElements[i].imagePath()).size();
+  w = qMax(1, w);
+  h = qMax(1, h);
+  edit([w, h, original](Element &e) {
+    // at the size of the image: no resized copy
+    if(QSize(w, h) == original)
+      e.width = e.height = 0;
+    else
+    {
+      e.width = w;
+      e.height = h;
+    }
+  }, QStringLiteral("Resize Element"));
 }
 
 void PanelEditor::fit()
@@ -469,7 +832,8 @@ void PanelEditor::updateProperties()
   const int i = selectedIndex();
   fUpdating = true;
   const bool on = i >= 0;
-  for(QWidget *w: std::initializer_list<QWidget *>{fName, fType, fElementPanel, fX, fY, fFromLibrary, fFromFile, fDefaultImage, fDelete})
+  for(QWidget *w: std::initializer_list<QWidget *>{fName, fType, fElementPanel, fX, fY, fW, fH, fLockAspect, fOriginalSize,
+                                                   fFromLibrary, fFromFile, fDefaultImage, fDelete})
     w->setEnabled(on);
   if(!on)
   {
@@ -488,6 +852,16 @@ void PanelEditor::updateProperties()
   const bool bg = e.type == ElementType::background;
   fX->setEnabled(!bg);
   fY->setEnabled(!bg);
+  const QSize shown = elementSize(e);
+  fW->setValue(shown.width());
+  fH->setValue(shown.height());
+  const bool resizable = isResizable(e.type);
+  for(QWidget *w: std::initializer_list<QWidget *>{fW, fH, fLockAspect})
+    w->setEnabled(resizable);
+  fOriginalSize->setEnabled(resizable && e.width > 0 && e.height > 0);
+  const QString sizeTip = resizable ? QString() : QStringLiteral("Sockets and backgrounds keep the size of their image");
+  fW->setToolTip(sizeTip);
+  fH->setToolTip(sizeTip);
   const QString path = e.imagePath();
   const QSize size = QImageReader(path).size();
   fImage->setText(QStringLiteral("%1%2<br><small>%3 x %4, %5 frame(s)</small>")
@@ -558,7 +932,7 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
   }
   else
   {
-    const QSize size = firstFrame(e.imagePath()).size();
+    const QSize size = elementSize(e);
     pos = snap(pos);
     pos.setX(qBound(0, pos.x(), qMax(0, fGenerator->width() - size.width())));
     pos.setY(qBound(0, pos.y(), qMax(0, fGenerator->height(e.panel) - size.height())));
@@ -615,7 +989,7 @@ void PanelEditor::nudge(int dx, int dy)
   {
     if(!names.contains(e.name))
       continue;
-    const QSize s = firstFrame(e.imagePath()).size();
+    const QSize s = elementSize(e);
     e.x = qBound(0, e.x + dx, qMax(0, panelSize.width() - s.width()));
     e.y = qBound(0, e.y + dy, qMax(0, panelSize.height() - s.height()));
   }

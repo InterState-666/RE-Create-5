@@ -37,6 +37,9 @@
 namespace recreate {
 
 namespace {
+// bumped when the default dock layout changes, so an older saved layout is not restored
+constexpr int kLayoutVersion = 2;
+
 QLabel *descLabel(const QString &text)
 {
   auto l = new QLabel(text);
@@ -163,20 +166,20 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   formScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   formScroll->setMinimumWidth(360);
 
-  // the panel editor is the main area; the media library docks on the left, the device form on the right
+  // the panel editor is the main area; the element and device settings dock on the left, the media library on the right
   setCentralWidget(fPreviewTabs);
   setDockNestingEnabled(true);
   resize(1680, 1000);
 
-  // right: the selected element above the device form
+  // left: the selected element above the device form
   fElementDock = new QDockWidget(QStringLiteral("Element"), this);
   fElementDock->setObjectName(QStringLiteral("Element"));
   fElementDock->setWidget(fEditor->propertiesWidget());
-  addDockWidget(Qt::RightDockWidgetArea, fElementDock);
+  addDockWidget(Qt::LeftDockWidgetArea, fElementDock);
   fDeviceDock = new QDockWidget(QStringLiteral("Device"), this);
   fDeviceDock->setObjectName(QStringLiteral("Device"));
   fDeviceDock->setWidget(formScroll);
-  addDockWidget(Qt::RightDockWidgetArea, fDeviceDock);
+  addDockWidget(Qt::LeftDockWidgetArea, fDeviceDock);
   splitDockWidget(fElementDock, fDeviceDock, Qt::Vertical);
 
   // media library shared with RE Edit (drag images onto the panels)
@@ -184,13 +187,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fLibraryDock = new QDockWidget(QStringLiteral("Media Library"), this);
   fLibraryDock->setObjectName(QStringLiteral("MediaLibrary"));
   fLibraryDock->setWidget(fLibrary);
-  addDockWidget(Qt::LeftDockWidgetArea, fLibraryDock);
+  addDockWidget(Qt::RightDockWidgetArea, fLibraryDock);
   resizeDocks({fLibraryDock, fDeviceDock}, {320, 360}, Qt::Horizontal);
   resizeDocks({fElementDock, fDeviceDock}, {300, 700}, Qt::Vertical);
   {
     // the layout the user arranged last time
     QSettings s;
-    restoreState(s.value(QStringLiteral("window/state")).toByteArray());
+    restoreState(s.value(QStringLiteral("window/state")).toByteArray(), kLayoutVersion);
     restoreGeometry(s.value(QStringLiteral("window/geometry")).toByteArray());
   }
   // the library always starts docked and visible (View > Media Library hides it)
@@ -492,7 +495,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     fRecon->clear();
   }
   QSettings s;
-  s.setValue(QStringLiteral("window/state"), saveState());
+  s.setValue(QStringLiteral("window/state"), saveState(kLayoutVersion));
   s.setValue(QStringLiteral("window/geometry"), saveGeometry());
   QMainWindow::closeEvent(event);
 }

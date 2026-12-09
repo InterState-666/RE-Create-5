@@ -74,7 +74,34 @@ QString Generator::imagePath(const QString &key) const
 
 QImage Generator::loadImage(const QString &key) const
 {
+  if(fResized.contains(key))
+    return QImage::fromData(imageBytes(key), "PNG");
   return QImage(imagePath(key));
+}
+
+QByteArray Generator::imageBytes(const QString &key) const
+{
+  if(fResized.contains(key))
+  {
+    // resized copy, made once
+    auto it = fResizedPng.find(key);
+    if(it == fResizedPng.end())
+    {
+      const QString path = imagePath(key);
+      const QSize size = fResized.value(key);
+      const QImage strip = resizeFilmstrip(QImage(path), numFramesFromFileName(path), size.width(), size.height());
+      QByteArray png;
+      QBuffer buf(&png);
+      buf.open(QIODevice::WriteOnly);
+      strip.save(&buf, "PNG");
+      it = fResizedPng.insert(key, png);
+    }
+    return *it;
+  }
+  QFile f(imagePath(key));
+  if(!f.open(QIODevice::ReadOnly))
+    return {};
+  return f.readAll();
 }
 
 void Generator::build()
@@ -274,8 +301,21 @@ void Generator::buildElements()
       error(QStringLiteral("the image is %1 pixels high, which does not divide into %2 frames.").arg(size.height()).arg(frames));
       continue;
     }
-    const int frameHeight = size.height() / frames;
-    if(e.x < 0 || e.y < 0 || e.x + size.width() > width() || e.y + frameHeight > height(e.panel))
+    int frameWidth = size.width();
+    int frameHeight = size.height() / frames;
+    // resized: a copy at the new size is written (sockets keep their size)
+    const bool resized = isResizable(e.type) && e.width > 0 && e.height > 0 && QSize(e.width, e.height) != QSize(frameWidth, frameHeight);
+    if(isResizable(e.type) && (e.width < 0 || e.height < 0 || e.width > width() || e.height > height(e.panel)))
+    {
+      error(QStringLiteral("size %1 x %2 is not valid.").arg(e.width).arg(e.height));
+      continue;
+    }
+    if(resized)
+    {
+      frameWidth = e.width;
+      frameHeight = e.height;
+    }
+    if(e.x < 0 || e.y < 0 || e.x + frameWidth > width() || e.y + frameHeight > height(e.panel))
     {
       error(QStringLiteral("does not fit on the %1 panel at %2, %3.").arg(toString(e.panel)).arg(e.x).arg(e.y));
       continue;
@@ -283,15 +323,19 @@ void Generator::buildElements()
 
     // images are stored in GUI2D by key: a different file with a name already used gets a suffix
     // (Knob_63frames -> Knob_2_63frames, as in RE Edit), so the frame count stays at the end
-    QString key = imageKey(path);
+    const QSize resizedTo = resized ? QSize(frameWidth, frameHeight) : QSize();
+    auto keyFor = [&](const QString &fileKey) { return resized ? resizedImageKey(fileKey, frameWidth, frameHeight) : fileKey; };
+    QString key = keyFor(imageKey(path));
     for(int n = 2;; n++)
     {
       const bool used = fImageSources.contains(key) || keys.contains(key);
-      if(!used || imagePath(key) == path)
+      if(!used || (imagePath(key) == path && fResized.value(key) == resizedTo))
         break;
-      key = imageKey(QString::fromStdString(re::edit::media::withSuffix(QFileInfo(path).fileName().toStdString(), n)));
+      key = keyFor(imageKey(QString::fromStdString(re::edit::media::withSuffix(QFileInfo(path).fileName().toStdString(), n))));
     }
     fImageSources.insert(key, path);
+    if(resized)
+      fResized.insert(key, resizedTo);
     fElementKeys.insert(e.name, key);
 
     const QString ps = toString(e.panel);
@@ -665,13 +709,13 @@ QList<GeneratedFile> Generator::generateFiles()
         images << k;
   for(const auto &k: images)
   {
-    QFile f(imagePath(k));
-    if(!f.open(QIODevice::ReadOnly))
+    const QByteArray bytes = imageBytes(k);
+    if(bytes.isEmpty())
     {
       fErrors << QStringLiteral("Cannot read image %1").arg(k);
       return {};
     }
-    files << GeneratedFile{QStringLiteral("GUI2D/%1.png").arg(k), f.readAll()};
+    files << GeneratedFile{QStringLiteral("GUI2D/%1.png").arg(k), bytes};
   }
 
   std::sort(files.begin(), files.end(), [](const GeneratedFile &a, const GeneratedFile &b) {

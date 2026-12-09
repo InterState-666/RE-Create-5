@@ -299,6 +299,38 @@ private slots:
     QVERIFY(!gen.errors().isEmpty());
   }
 
+  void elementsResized()
+  {
+    REInfo info = testInfo(DeviceType::studio_fx, 1);
+    Element knob{ElementType::knob, QStringLiteral("Small"), Panel::front, 100, 100, QString()};
+    knob.width = 90;
+    knob.height = 100;
+    Element same{ElementType::knob, QStringLiteral("Big"), Panel::front, 400, 100, QString()};
+    info.elements << knob << same;
+    Generator gen(info);
+    QMap<QString, QByteArray> files;
+    for(const auto &f: gen.generateFiles())
+      files.insert(f.path, f.content);
+    QVERIFY2(gen.errors().isEmpty(), qPrintable(gen.errors().join(u'\n')));
+    QVERIFY(files.contains(QStringLiteral("GUI2D/Knob_01_90x100_63frames.png")));
+    QVERIFY(files.contains(QStringLiteral("GUI2D/Knob_01_63frames.png")));  // the full size one is still used
+    QImage small;
+    QVERIFY(small.loadFromData(files.value(QStringLiteral("GUI2D/Knob_01_90x100_63frames.png"))));
+    QCOMPARE(small.size(), QSize(90, 100 * 63));
+    const QByteArray d2d = files.value(QStringLiteral("GUI2D/device_2D.lua"));
+    QVERIFY(d2d.contains("front[\"Small\"] = { offset = { 100, 100 }, { path = \"Knob_01_90x100_63frames\", frames = 63 } }"));
+    QVERIFY(files.value(QStringLiteral("GUI2D/gui_2D.cmake")).contains("Knob_01_90x100_63frames.png"));
+    QCOMPARE(gen.elementImageKey(QStringLiteral("Small")), QStringLiteral("Knob_01_90x100_63frames"));
+    // same bytes every time
+    Generator again(info);
+    for(const auto &f: again.generateFiles())
+      if(f.path.contains(QStringLiteral("90x100")))
+        QCOMPARE(f.content, files.value(f.path));
+    // sockets are not resized
+    QCOMPARE(resizedImageKey(QStringLiteral("Logo"), 10, 20), QStringLiteral("Logo_10x20"));
+    QVERIFY(!isResizable(ElementType::cv_input));
+  }
+
   void elementNames()
   {
     QCOMPARE(numFramesFromFileName(QStringLiteral("Knob_01_63frames.png")), 63);
