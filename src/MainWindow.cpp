@@ -43,7 +43,7 @@ namespace recreate {
 
 namespace {
 // bumped when the default dock layout changes, so an older saved layout is not restored
-constexpr int kLayoutVersion = 2;
+constexpr int kLayoutVersion = 3;
 
 QLabel *descLabel(const QString &text)
 {
@@ -205,16 +205,21 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   setDockNestingEnabled(true);
   resize(1680, 1000);
 
-  // left: the selected element above the device form
-  fElementDock = new QDockWidget(QStringLiteral("Element"), this);
-  fElementDock->setObjectName(QStringLiteral("Element"));
-  fElementDock->setWidget(fEditor->propertiesWidget());
-  addDockWidget(Qt::LeftDockWidgetArea, fElementDock);
+  // the side docks take the full height: the bottom dock is only under the editor
+  setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+  setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+
+  // left: the device form
   fDeviceDock = new QDockWidget(QStringLiteral("Device"), this);
   fDeviceDock->setObjectName(QStringLiteral("Device"));
   fDeviceDock->setWidget(formScroll);
   addDockWidget(Qt::LeftDockWidgetArea, fDeviceDock);
-  splitDockWidget(fElementDock, fDeviceDock, Qt::Vertical);
+
+  // under the editor: the selected element
+  fElementDock = new QDockWidget(QStringLiteral("Element"), this);
+  fElementDock->setObjectName(QStringLiteral("Element"));
+  fElementDock->setWidget(fEditor->propertiesWidget());
+  addDockWidget(Qt::BottomDockWidgetArea, fElementDock);
 
   // media library shared with RE Edit (drag images onto the panels)
   fLibrary = new MediaLibraryWidget;
@@ -223,7 +228,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fLibraryDock->setWidget(fLibrary);
   addDockWidget(Qt::RightDockWidgetArea, fLibraryDock);
   resizeDocks({fLibraryDock, fDeviceDock}, {320, 360}, Qt::Horizontal);
-  resizeDocks({fElementDock, fDeviceDock}, {300, 700}, Qt::Vertical);
+  resizeDocks({fElementDock}, {170}, Qt::Vertical);
   {
     // the layout the user arranged last time
     QSettings s;

@@ -300,6 +300,79 @@ private slots:
     QVERIFY(!gen.errors().isEmpty());
   }
 
+  // Static labels (text rendered to an image, device_2D only) and value displays (custom_display + display.lua)
+  void elementsLabels()
+  {
+    REInfo info = testInfo(DeviceType::studio_fx, 1);
+    info.shortName = QStringLiteral("LblDev");
+    info.productId = QStringLiteral("com.acmeaudio.LblDev");
+    info.elements << Element{ElementType::knob, QStringLiteral("Gain"), Panel::front, 400, 60, QString()};
+    Element label{ElementType::label, QStringLiteral("GainLabel"), Panel::front, 400, 10, QString()};
+    label.text = QStringLiteral("GAIN");
+    info.elements << label;
+    Element display{ElementType::readout, QStringLiteral("GainDisplay"), Panel::front, 700, 60, QString()};
+    display.target = QStringLiteral("Gain");
+    display.width = 300;
+    display.height = 90;
+    info.elements << display;
+
+    Generator gen(info);
+    QVERIFY2(gen.elementErrors().isEmpty(), qPrintable(gen.elementErrors().join(u'\n')));
+    const auto files = gen.generateFiles();
+    QVERIFY2(gen.errors().isEmpty(), qPrintable(gen.errors().join(u'\n')));
+    QMap<QString, QByteArray> byPath;
+    for(const auto &f: files)
+      byPath.insert(f.path, f.content);
+
+    const QString d2d = QString::fromUtf8(byPath.value(QStringLiteral("GUI2D/device_2D.lua")));
+    const QString hd = QString::fromUtf8(byPath.value(QStringLiteral("GUI2D/hdgui_2D.lua")));
+    const QString display_lua = QString::fromUtf8(byPath.value(QStringLiteral("display.lua")));
+    QVERIFY(d2d.contains(QStringLiteral("GainLabel")));
+    QVERIFY(!hd.contains(QStringLiteral("\"GainLabel\"")));  // a label has no widget
+    QVERIFY2(hd.contains(QStringLiteral("jbox.custom_display {\n  graphics = {\n    node = \"GainDisplay\",\n  },\n"
+                                        "  values = { \"/custom_properties/Gain\" },\n"
+                                        "  display_width_pixels = 60,\n  display_height_pixels = 18,\n"
+                                        "  draw_function = \"draw_GainDisplay\",\n}")),
+             qPrintable(hd));
+    QVERIFY(display_lua.startsWith(QStringLiteral("format_version = \"1.0\"\n")));
+    QVERIFY(display_lua.contains(QStringLiteral("function draw_GainDisplay(property_values, display_info, dirty_rect)")));
+    QVERIFY(display_lua.contains(QStringLiteral("\"LCD font\"")));
+    QVERIFY(byPath.contains(QStringLiteral("GUI2D/GainLabel.png")));
+    QImage img;
+    QVERIFY(img.loadFromData(byPath.value(QStringLiteral("GUI2D/GainDisplay.png"))));
+    QCOMPARE(img.size(), QSize(300, 90));
+
+    // no display: no display.lua
+    REInfo plain = info;
+    plain.elements.removeLast();
+    for(const auto &f: Generator(plain).generateFiles())
+      QVERIFY(f.path != QStringLiteral("display.lua"));
+
+    // the target must be a property
+    REInfo bad = info;
+    bad.elements.last().target = QStringLiteral("GainLabel");
+    QVERIFY(Generator(bad).elementErrors().join(u' ').contains(QStringLiteral("is not a knob")));
+    bad.elements.last().target.clear();
+    QVERIFY(!Generator(bad).elementErrors().isEmpty());
+
+    // round trip through RECreate.json
+    QTemporaryDir dir;
+    const QString root = dir.filePath(gen.rootName());
+    QCOMPARE(updateFolder(root, files, {}, projectFileContent(info, gen, files)).error, QString());
+    auto opened = openProject(root, nullptr);
+    QVERIFY(opened);
+    QCOMPARE(opened->info.elements.size(), 3);
+    QCOMPARE(opened->info.elements[1].text, QStringLiteral("GAIN"));
+    QCOMPARE(opened->info.elements[2].target, QStringLiteral("Gain"));
+    QVERIFY(opened->info.elements[1].image.isEmpty());
+    QVERIFY(opened->info.elements[1] == info.elements[1]);
+    QVERIFY(opened->info.elements[2] == info.elements[2]);
+
+    const QByteArray dump = qgetenv("RECREATE_DUMP_DIR");
+    if(!dump.isEmpty())
+      QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
+  }
+
   void elementsResized()
   {
     REInfo info = testInfo(DeviceType::studio_fx, 1);

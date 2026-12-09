@@ -3,6 +3,7 @@
 #include "MediaLibraryWidget.h"
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -331,6 +332,11 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   }
   bar->addWidget(fAlign);
   bar->addStretch();
+  fAutoLabel = new QCheckBox(QStringLiteral("Label new elements"));
+  fAutoLabel->setToolTip(QStringLiteral("Adds a text label under each knob, button, slider and socket you add"));
+  fAutoLabel->setChecked(QSettings().value(QStringLiteral("editor/autoLabel"), true).toBool());
+  connect(fAutoLabel, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("editor/autoLabel"), on); });
+  bar->addWidget(fAutoLabel);
   bar->addWidget(fSnap);
   bar->addWidget(fGrid);
   bar->addWidget(fFit);
@@ -341,7 +347,6 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
 
   // properties of the selected element
   fProps = new QWidget;
-  auto form = new QFormLayout(fProps);
   fName = new QLineEdit;
   fType = new QComboBox;
   for(auto t: allElementTypes())
@@ -386,18 +391,72 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   fElementErrors = new QLabel;
   fElementErrors->setWordWrap(true);
   fElementErrors->setStyleSheet(QStringLiteral("color: #c0392b;"));
-  form->addRow(QStringLiteral("Name"), fName);
-  form->addRow(QStringLiteral("Type"), fType);
-  form->addRow(QStringLiteral("Panel"), fElementPanel);
-  form->addRow(QStringLiteral("X"), fX);
-  form->addRow(QStringLiteral("Y"), fY);
-  form->addRow(QStringLiteral("Size"), sizeRow);
-  form->addRow(sizeOptions);
-  form->addRow(QStringLiteral("Image"), fImage);
-  form->addRow(imageButtons);
-  form->addRow(fElementErrors);
-  form->addRow(fDelete);
-  fProps->setMinimumWidth(240);
+  // in columns: the panel sits under the editor (wide and short)
+  auto columns = new QHBoxLayout(fProps);
+  columns->setContentsMargins(8, 4, 8, 4);
+  columns->setSpacing(18);
+  auto column = [columns] {
+    auto f = new QFormLayout;
+    f->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    columns->addLayout(f, 1);
+    return f;
+  };
+  auto identity = column();
+  identity->addRow(QStringLiteral("Name"), fName);
+  identity->addRow(QStringLiteral("Type"), fType);
+  identity->addRow(QStringLiteral("Panel"), fElementPanel);
+
+  auto geometry = column();
+  auto position = new QHBoxLayout;
+  position->addWidget(fX, 1);
+  position->addWidget(new QLabel(QStringLiteral("Y")));
+  position->addWidget(fY, 1);
+  geometry->addRow(QStringLiteral("X"), position);
+  geometry->addRow(QStringLiteral("Size"), sizeRow);
+  geometry->addRow(sizeOptions);
+
+  auto image = column();
+  image->addRow(QStringLiteral("Image"), fImage);
+  image->addRow(imageButtons);
+  image->addRow(fElementErrors);
+
+  fLabelColumn = column();
+  fText = new QLineEdit;
+  fText->setPlaceholderText(QStringLiteral("(the element's name)"));
+  fTextSize = new QSpinBox;
+  fTextSize->setRange(10, 400);
+  fTextSize->setSuffix(QStringLiteral(" px"));
+  fTextSize->setKeyboardTracking(false);
+  fTextSize->setToolTip(QStringLiteral("Text height on the hi-res panel (5 x the size in Reason)"));
+  fBold = new QCheckBox(QStringLiteral("Bold"));
+  auto textStyle = new QHBoxLayout;
+  textStyle->addWidget(fTextSize, 1);
+  textStyle->addWidget(fBold);
+  fTarget = new QComboBox;
+  fTarget->setToolTip(QStringLiteral("The knob, slider or button whose value the display shows"));
+  fFont = new QComboBox;
+  fFont->addItems(displayFonts());
+  fColor = new QPushButton;
+  fColor->setToolTip(QStringLiteral("Text color"));
+  fAddLabel = new QPushButton(QStringLiteral("Add Label"));
+  fAddLabel->setToolTip(QStringLiteral("Static text under the element, drawn on the panel (static decoration)"));
+  fAddDisplay = new QPushButton(QStringLiteral("Add Value Display"));
+  fAddDisplay->setToolTip(QStringLiteral("A display that shows the element's current value (custom display)"));
+  auto companions = new QHBoxLayout;
+  companions->addWidget(fAddLabel);
+  companions->addWidget(fAddDisplay);
+  fLabelColumn->addRow(QStringLiteral("Text"), fText);
+  fLabelColumn->addRow(QStringLiteral("Size"), textStyle);
+  fLabelColumn->addRow(QStringLiteral("Shows"), fTarget);
+  fLabelColumn->addRow(QStringLiteral("Font"), fFont);
+  fLabelColumn->addRow(QStringLiteral("Color"), fColor);
+  fLabelColumn->addRow(companions);
+
+  auto actions = new QVBoxLayout;
+  actions->addWidget(fDelete);
+  actions->addStretch();
+  columns->addLayout(actions);
 
   // the properties pane is shown by the window (in a side dock), the panel takes all the room here
   v->addWidget(fView, 1);
@@ -431,10 +490,54 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
 
   connect(fName, &QLineEdit::editingFinished, this, [this] {
     const QString name = fName->text().trimmed();
-    if(fUpdating || selectedIndex() < 0 || name == fSelected)
+    const int i = selectedIndex();
+    if(fUpdating || i < 0 || name == fSelected)
       return;
-    edit([name](Element &e) { e.name = name; }, QStringLiteral("Rename Element"));
+    // value displays follow the element they show
+    QList<Element> elements = fElements;
+    const QString old = elements[i].name;
+    elements[i].name = name;
+    for(auto &e: elements)
+      if(e.type == ElementType::readout && e.target == old)
+        e.target = name;
+    fSelected = name;
+    apply(elements, QStringLiteral("Rename Element"));
   });
+  connect(fText, &QLineEdit::editingFinished, this, [this] {
+    const QString t = fText->text();
+    if(!fUpdating)
+      edit([t](Element &e) { e.text = t; }, QStringLiteral("Change Label Text"));
+  });
+  connect(fTextSize, &QSpinBox::valueChanged, this, [this](int v) {
+    if(!fUpdating)
+      edit([v](Element &e) { e.textSize = v == kDefaultLabelSize ? 0 : v; }, QStringLiteral("Change Label Size"));
+  });
+  connect(fBold, &QCheckBox::toggled, this, [this](bool on) {
+    if(!fUpdating)
+      edit([on](Element &e) { e.font = on ? QStringLiteral("bold") : QString(); }, QStringLiteral("Change Label Style"));
+  });
+  connect(fTarget, &QComboBox::activated, this, [this] {
+    const QString t = fTarget->currentData().toString();
+    edit([t](Element &e) { e.target = t; }, QStringLiteral("Change Display Value"));
+  });
+  connect(fFont, &QComboBox::activated, this, [this] {
+    const QString f = fFont->currentIndex() == 0 ? QString() : fFont->currentText();
+    edit([f](Element &e) { e.font = f; }, QStringLiteral("Change Display Font"));
+  });
+  connect(fColor, &QPushButton::clicked, this, [this] {
+    const int i = selectedIndex();
+    if(i < 0)
+      return;
+    const auto &e = fElements[i];
+    const QColor current(e.color);
+    const QColor c = QColorDialog::getColor(current.isValid() ? current
+                                            : e.type == ElementType::readout ? QColor(205, 205, 205) : QColor(0xe6, 0xe6, 0xe6),
+                                            this, QStringLiteral("Text Color"));
+    if(c.isValid())
+      edit([c](Element &el) { el.color = c.name(); }, QStringLiteral("Change Text Color"));
+  });
+  connect(fAddLabel, &QPushButton::clicked, this, [this] { addCompanion(false); });
+  connect(fAddDisplay, &QPushButton::clicked, this, [this] { addCompanion(true); });
   connect(fType, &QComboBox::activated, this, [this] {
     const auto t = ElementType(fType->currentData().toInt());
     edit([t](Element &e) {
@@ -611,6 +714,19 @@ void PanelEditor::rebuildScene()
     item->setPos(e.x, e.y);
     item->setToolTip(QStringLiteral("%1 (%2)").arg(e.name, displayName(e.type)));
     fScene->addItem(item);
+    if(e.type == ElementType::readout)
+    {
+      // what the display will show (drawn by display.lua in Reason)
+      auto text = new QGraphicsSimpleTextItem(e.target.isEmpty() ? QStringLiteral("?") : e.target + QStringLiteral(" value"), item);
+      QFont f;
+      f.setPixelSize(qMax(8, elementSize(e).height() / 3));
+      text->setFont(f);
+      const QColor c(e.color);
+      text->setBrush(c.isValid() ? c : QColor(205, 205, 205));
+      const QRectF b = text->boundingRect();
+      const QSize s = elementSize(e);
+      text->setPos((s.width() - b.width()) / 2, (s.height() - b.height()) / 2);
+    }
 
     // elements with a problem are outlined in red
     const QString prefix = e.name + QStringLiteral(":");
@@ -820,6 +936,109 @@ void PanelEditor::setSize(int w, int h)
   }, QStringLiteral("Resize Element"));
 }
 
+namespace {
+QString unusedName(const QString &base, const QList<Element> &existing)
+{
+  auto used = [&](const QString &n) {
+    return std::any_of(existing.begin(), existing.end(), [&](const Element &o) { return o.name == n; });
+  };
+  if(!used(base))
+    return base;
+  for(int i = 2;; i++)
+    if(!used(base + QString::number(i)))
+      return base + QString::number(i);
+}
+} // namespace
+
+Element PanelEditor::labelFor(const Element &e, const QList<Element> &existing)
+{
+  Element l;
+  l.type = ElementType::label;
+  l.panel = e.panel;
+  l.name = unusedName(e.name + QStringLiteral("Label"), existing);
+  l.text = e.name;
+  const QSize es = elementSize(e), ls = elementSize(l);
+  const int panelW = fGenerator ? fGenerator->width() : 4000, panelH = fGenerator ? fGenerator->height(e.panel) : 4000;
+  l.x = qBound(0, e.x + (es.width() - ls.width()) / 2, qMax(0, panelW - ls.width()));
+  l.y = e.y + es.height() + 8;
+  if(l.y + ls.height() > panelH)
+    l.y = qMax(0, e.y - ls.height() - 8);
+  return l;
+}
+
+Element PanelEditor::displayFor(const Element &e, const QList<Element> &existing)
+{
+  Element d;
+  d.type = ElementType::readout;
+  d.panel = e.panel;
+  d.name = unusedName(e.name + QStringLiteral("Display"), existing);
+  d.target = e.name;
+  const QSize es = elementSize(e), ds = elementSize(d);
+  const int panelW = fGenerator ? fGenerator->width() : 4000, panelH = fGenerator ? fGenerator->height(e.panel) : 4000;
+  // to the right of the element, else under it
+  d.x = e.x + es.width() + 20;
+  d.y = e.y + (es.height() - ds.height()) / 2;
+  if(d.x + ds.width() > panelW)
+  {
+    d.x = e.x + (es.width() - ds.width()) / 2;
+    d.y = e.y + es.height() + 8;
+  }
+  d.x = qBound(0, d.x, qMax(0, panelW - ds.width()));
+  d.y = qBound(0, d.y, qMax(0, panelH - ds.height()));
+  return d;
+}
+
+void PanelEditor::addCompanion(bool display)
+{
+  const int i = selectedIndex();
+  if(i < 0)
+    return;
+  QList<Element> elements = fElements;
+  const Element c = display ? displayFor(elements[i], elements) : labelFor(elements[i], elements);
+  elements << c;
+  fSelected = c.name;
+  apply(elements, display ? QStringLiteral("Add Value Display") : QStringLiteral("Add Label"));
+}
+
+void PanelEditor::updateLabelColumn(const Element *e)
+{
+  const bool label = e && e->type == ElementType::label;
+  const bool readout = e && e->type == ElementType::readout;
+  fLabelColumn->setRowVisible(fText, label);
+  fLabelColumn->setRowVisible(1, label);  // text size
+  fLabelColumn->setRowVisible(fTarget, readout);
+  fLabelColumn->setRowVisible(fFont, readout);
+  fLabelColumn->setRowVisible(fColor, label || readout);
+  fAddLabel->setVisible(e && canHaveLabel(e->type));
+  fAddDisplay->setVisible(e && hasProperty(e->type));
+  if(!e)
+    return;
+  if(label)
+  {
+    fText->setText(e->text);
+    fTextSize->setValue(e->textSize > 0 ? e->textSize : kDefaultLabelSize);
+    fBold->setChecked(e->font == QStringLiteral("bold"));
+  }
+  if(readout)
+  {
+    fTarget->clear();
+    for(const auto &o: fElements)
+      if(hasProperty(o.type))
+        fTarget->addItem(QStringLiteral("%1 (%2)").arg(o.name, displayName(o.type)), o.name);
+    if(fTarget->findData(e->target) < 0)
+      fTarget->addItem(e->target.isEmpty() ? QStringLiteral("(choose)") : e->target + QStringLiteral(" (missing)"), e->target);
+    fTarget->setCurrentIndex(fTarget->findData(e->target));
+    const int f = fFont->findText(e->font);
+    fFont->setCurrentIndex(f < 0 ? 0 : f);
+  }
+  const QColor c(e->color);
+  const QColor shown = c.isValid() ? c : readout ? QColor(205, 205, 205) : QColor(0xe6, 0xe6, 0xe6);
+  QPixmap swatch(28, 14);
+  swatch.fill(shown);
+  fColor->setIcon(QIcon(swatch));
+  fColor->setText(c.isValid() ? shown.name() : QStringLiteral("Default"));
+}
+
 void PanelEditor::fit()
 {
   if(fScene->sceneRect().isEmpty())
@@ -835,6 +1054,7 @@ void PanelEditor::updateProperties()
   for(QWidget *w: std::initializer_list<QWidget *>{fName, fType, fElementPanel, fX, fY, fW, fH, fLockAspect, fOriginalSize,
                                                    fFromLibrary, fFromFile, fDefaultImage, fDelete})
     w->setEnabled(on);
+  updateLabelColumn(on ? &fElements[i] : nullptr);
   if(!on)
   {
     fName->clear();
@@ -871,6 +1091,13 @@ void PanelEditor::updateProperties()
                     .arg(size.isValid() ? size.height() / numFramesFromFileName(path) : 0)
                     .arg(numFramesFromFileName(path)));
   fImage->setToolTip(path);
+  if(hasGeneratedImage(e.type))
+  {
+    fImage->setText(e.type == ElementType::label ? QStringLiteral("Drawn from the text<br><small>%1 x %2</small>").arg(size.width()).arg(size.height())
+                                                 : QStringLiteral("Display background<br><small>%1 x %2</small>").arg(size.width()).arg(size.height()));
+    for(auto b: {fFromLibrary, fFromFile, fDefaultImage})
+      b->setEnabled(false);
+  }
   QStringList mine;
   for(const auto &err: fErrors)
     if(err.startsWith(e.name + QStringLiteral(":")))
@@ -939,9 +1166,26 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
   }
   e.x = pos.x();
   e.y = pos.y();
+  if(e.type == ElementType::readout)
+  {
+    // shows the selected element, or the first knob / slider / button of the panel
+    const int sel = selectedIndex();
+    if(sel >= 0 && hasProperty(fElements[sel].type))
+      e.target = fElements[sel].name;
+    else
+      for(const auto &o: fElements)
+        if(hasProperty(o.type) && (e.target.isEmpty() || o.panel == e.panel))
+        {
+          e.target = o.name;
+          if(o.panel == e.panel)
+            break;
+        }
+  }
   QList<Element> elements = fElements;
   elements << e;
   fSelected = e.name;
+  if(fAutoLabel->isChecked() && canHaveLabel(e.type) && e.type != ElementType::readout)
+    elements << labelFor(e, elements);
   if(e.panel != currentPanel())
   {
     QSignalBlocker block(fPanel);

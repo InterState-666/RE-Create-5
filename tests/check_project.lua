@@ -69,6 +69,11 @@ end
 local d2d = load_env("GUI2D/device_2D.lua", {})
 local hd = load_env("GUI2D/hdgui_2D.lua", { jbox = jbox })
 local function file_exists(f) local h = io.open(f, "rb"); if h then h:close() return true end return false end
+local display = nil
+if file_exists(root .. "/display.lua") then
+  display = load_env("display.lua", { jbox = jbox, jbox_display = {} })
+  if display.format_version ~= "1.0" then fail("display.lua: format_version") end
+end
 
 for _, panel in ipairs({ "front", "back", "folded_front", "folded_back" }) do
   local nodes = d2d[panel]
@@ -85,6 +90,15 @@ for _, panel in ipairs({ "front", "back", "folded_front", "folded_back" }) do
       if not nodes[node] then fail("hdgui_2D " .. panel .. ": no node " .. tostring(node)) end
       if w.value and not paths[w.value] then fail("hdgui_2D " .. panel .. ": unknown value " .. w.value) end
       if w.socket and not paths[w.socket] then fail("hdgui_2D " .. panel .. ": unknown socket " .. w.socket) end
+      for _, v in ipairs(w.values or {}) do
+        if not paths[v] then fail("hdgui_2D " .. panel .. ": unknown display value " .. v) end
+      end
+      if w.draw_function then
+        if not display then fail("hdgui_2D " .. panel .. ": " .. w.draw_function .. " but no display.lua")
+        elseif type(display[w.draw_function]) ~= "function" then
+          fail("display.lua: no function " .. w.draw_function)
+        end
+      end
     end
   end
 end

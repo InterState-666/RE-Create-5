@@ -91,6 +91,10 @@ QString elementSummary(const Element &e)
   const QString mb = motherboardPath(e);
   if(!mb.isEmpty())
     parts << mb;
+  if(e.type == ElementType::label)
+    parts << QStringLiteral("\"%1\"").arg(e.text.isEmpty() ? e.name : e.text);
+  if(e.type == ElementType::readout)
+    parts << QStringLiteral("shows /custom_properties/%1").arg(e.target);
   return parts.join(QStringLiteral(" · "));
 }
 

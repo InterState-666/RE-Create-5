@@ -70,7 +70,7 @@ QByteArray projectFileContent(const REInfo &info, const Generator &generator, co
       o.insert(QStringLiteral("width"), e.width);
       o.insert(QStringLiteral("height"), e.height);
     }
-    if(!e.image.isEmpty())
+    if(!e.image.isEmpty() && !hasGeneratedImage(e.type))
     {
       // the copy in the project (portable), and where it came from
       const QString key = generator.elementImageKey(e.name);
@@ -80,6 +80,12 @@ QByteArray projectFileContent(const REInfo &info, const Generator &generator, co
     }
     if(!e.notes.isEmpty())
       o.insert(QStringLiteral("notes"), e.notes);
+    for(const auto &[k, v]: {std::pair{"text", e.text}, std::pair{"color", e.color}, std::pair{"font", e.font},
+                             std::pair{"target", e.target}})
+      if(!v.isEmpty())
+        o.insert(QLatin1String(k), v);
+    if(e.textSize > 0)
+      o.insert(QStringLiteral("text_size"), e.textSize);
     elements << o;
   }
   QJsonObject hashes;
@@ -140,6 +146,17 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
       e.width = o.value(QStringLiteral("width")).toInt();
       e.height = o.value(QStringLiteral("height")).toInt();
       e.notes = o.value(QStringLiteral("notes")).toString();
+      e.text = o.value(QStringLiteral("text")).toString();
+      e.color = o.value(QStringLiteral("color")).toString();
+      e.font = o.value(QStringLiteral("font")).toString();
+      e.target = o.value(QStringLiteral("target")).toString();
+      e.textSize = o.value(QStringLiteral("text_size")).toInt();
+      if(hasGeneratedImage(e.type))
+      {
+        // made again from the text / size
+        p.info.elements << e;
+        continue;
+      }
       // the copy in the project first, then the original
       const QString copy = o.value(QStringLiteral("image")).toString();
       const QString source = o.value(QStringLiteral("source")).toString();

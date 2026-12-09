@@ -265,6 +265,26 @@ void Generator::buildElements()
       error(QStringLiteral("sockets go on the back panel."));
       continue;
     }
+    if(e.type == ElementType::readout)
+    {
+      const auto it = std::find_if(fInfo.elements.begin(), fInfo.elements.end(),
+                                   [&](const Element &o) { return o.name == e.target; });
+      if(e.target.isEmpty())
+      {
+        error(QStringLiteral("choose the element whose value it displays."));
+        continue;
+      }
+      if(it == fInfo.elements.end() || !hasProperty(it->type))
+      {
+        error(QStringLiteral("%1 is not a knob, slider or button.").arg(e.target));
+        continue;
+      }
+      if(!e.font.isEmpty() && !displayFonts().contains(e.font))
+      {
+        error(QStringLiteral("unknown font %1.").arg(e.font));
+        continue;
+      }
+    }
 
     const QString path = e.imagePath();
     if(path.isEmpty())
@@ -343,7 +363,39 @@ void Generator::buildElements()
     prop.element = true;
     prop.images << key;
 
-    if(e.type == ElementType::decal)
+    if(e.type == ElementType::readout)
+    {
+      // the display draws the value of the target's property over its background (display.lua)
+      const QString fn = QStringLiteral("draw_") + e.name;
+      const QColor c(e.color);
+      const QColor color = c.isValid() ? c : QColor(205, 205, 205);
+      prop.widgets << Widget{e.panel, e.name, key, e.x, e.y,
+                             QStringLiteral("--- %1 | custom_display (%2)\n%3_widgets[#%3_widgets + 1] = jbox.custom_display {\n"
+                                            "  graphics = {\n    node = \"%1\",\n  },\n"
+                                            "  values = { \"/custom_properties/%2\" },\n"
+                                            "  display_width_pixels = %4,\n  display_height_pixels = %5,\n"
+                                            "  draw_function = \"%6\",\n}")
+                               .arg(e.name, e.target, ps)
+                               .arg(qMax(1, frameWidth / 5))
+                               .arg(qMax(1, frameHeight / 5))
+                               .arg(fn),
+                             frames};
+      fProps << prop;
+      fDisplayFunctions << QStringLiteral(
+                             "--- %1: the value of /custom_properties/%2\n"
+                             "function %3(property_values, display_info, dirty_rect)\n"
+                             "  local text = jbox_display.value_as_string(1, property_values[1])\n"
+                             "  jbox_display.draw_text({ left = 0, top = 0, right = display_info.width, bottom = display_info.height },\n"
+                             "                         \"center\", text, \"%4\", { r = %5, g = %6, b = %7 })\n"
+                             "end\n")
+                             .arg(e.name, e.target, fn, e.font.isEmpty() ? displayFonts().first() : e.font)
+                             .arg(color.red())
+                             .arg(color.green())
+                             .arg(color.blue());
+      continue;
+    }
+
+    if(e.type == ElementType::decal || e.type == ElementType::label)
     {
       prop.widgets << Widget{e.panel, e.name, key, e.x, e.y, QString(), frames};
       fProps << prop;
@@ -701,6 +753,14 @@ QList<GeneratedFile> Generator::generateFiles()
     panelImage(p).save(&buf, "PNG");
     files << GeneratedFile{QStringLiteral("GUI2D/Panel_%1.png").arg(toString(p)), png};
   }
+
+  // custom displays: their draw functions (the SDK loads display.lua from the project root)
+  if(!fDisplayFunctions.isEmpty())
+    files << GeneratedFile{QStringLiteral("display.lua"),
+                           (QStringLiteral("format_version = \"1.0\"\n\n"
+                                           "-- Draw functions of the custom displays (jbox.custom_display in GUI2D/hdgui_2D.lua)\n\n") +
+                            fDisplayFunctions.join(u'\n'))
+                             .toUtf8()};
 
   QStringList images;
   for(const auto &prop: fProps)

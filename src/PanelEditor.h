@@ -11,6 +11,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QGraphicsLineItem;
 class QGraphicsPixmapItem;
 class QGraphicsScene;
@@ -74,6 +75,11 @@ private:
   void resized(int index, QSize size);
   QList<int> selectedIndexes() const;
   void setSize(int w, int h);
+  // A label (or a value display) for e, placed under it (above when there is no room), with an unused name
+  Element labelFor(const Element &e, const QList<Element> &existing);
+  Element displayFor(const Element &e, const QList<Element> &existing);
+  void addCompanion(bool display);
+  void updateLabelColumn(const Element *e);
 
   void rebuildScene();
   void updateProperties();
@@ -121,6 +127,16 @@ private:
   QPushButton *fDefaultImage{};
   QPushButton *fDelete{};
   QLabel *fElementErrors{};
+  QFormLayout *fLabelColumn{};
+  QLineEdit *fText{};
+  QSpinBox *fTextSize{};
+  QCheckBox *fBold{};
+  QComboBox *fTarget{};
+  QComboBox *fFont{};
+  QPushButton *fColor{};
+  QPushButton *fAddLabel{};
+  QPushButton *fAddDisplay{};
+  QCheckBox *fAutoLabel{};
   bool fUpdating = false;
 };
 

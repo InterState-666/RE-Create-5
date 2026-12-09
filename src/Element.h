@@ -23,7 +23,9 @@ enum class ElementType
   audio_input,      // audio_inputs + jbox.audio_input_socket (mono)
   audio_output,     // audio_outputs + jbox.audio_output_socket (mono)
   decal,            // image only (device_2D.lua)
-  background        // replaces the panel background image
+  background,       // replaces the panel background image
+  label,            // static text: rendered to an image placed like a decal (device_2D.lua)
+  readout           // dynamic text: jbox.custom_display showing another element's value (draw function in display.lua)
 };
 
 QString toString(ElementType t);
@@ -41,6 +43,16 @@ bool hasWidget(ElementType t);
 QString defaultNamePrefix(ElementType t);
 // Resource path of the image used when the element has none
 QString defaultImage(ElementType t);
+// true for the types whose image is made by RE Create (label text, display background)
+bool hasGeneratedImage(ElementType t);
+// true for the types that can have a label added under them
+bool canHaveLabel(ElementType t);
+
+// Fonts of jbox_display.draw_text (used by the Rack Extension SDK examples)
+QStringList displayFonts();
+constexpr int kDefaultLabelSize = 40;          // text height in hi-res pixels (8 px at 1x)
+constexpr int kDefaultReadoutWidth = 300;      // display size in hi-res pixels
+constexpr int kDefaultReadoutHeight = 90;
 
 struct Element
 {
@@ -53,12 +65,20 @@ struct Element
   int width = 0;  // size of one frame on the panel; 0 x 0: the image's own size (otherwise a resized copy is written)
   int height = 0;
   QString notes;  // build sheet: what the element does, for whoever implements it (not in the generated files)
+  // label: text (empty: the name), size, color and "bold"; readout: the element shown (target), font and color
+  QString text;
+  int textSize = 0;   // 0: kDefaultLabelSize
+  QString color;      // #rrggbb, empty: default
+  QString font;       // label: "bold" or empty; readout: one of displayFonts(), empty: the first
+  QString target;     // readout: name of the element (knob, slider, button) whose value is displayed
 
-  QString imagePath() const { return image.isEmpty() ? defaultImage(type) : image; }
+  // The image file; for labels and readouts an image rendered into a cache folder (named after the element)
+  QString imagePath() const;
   bool operator==(const Element &o) const
   {
     return type == o.type && name == o.name && panel == o.panel && x == o.x && y == o.y && image == o.image &&
-           width == o.width && height == o.height && notes == o.notes;
+           width == o.width && height == o.height && notes == o.notes && text == o.text && textSize == o.textSize &&
+           color == o.color && font == o.font && target == o.target;
   }
 };
 
@@ -76,6 +96,9 @@ bool isResizable(ElementType t);
 QString resizedImageKey(const QString &key, int width, int height);
 // Filmstrip with every frame resized to width x height (smooth)
 QImage resizeFilmstrip(const QImage &strip, int frames, int width, int height);
+// Image of a label (its text) and of a readout (the display background, at its size)
+QImage renderLabel(const Element &e);
+QImage renderReadoutBackground(const Element &e);
 
 // First unused name "<prefix><n>" for a new element of this type
 QString nextElementName(ElementType t, const QList<Element> &existing);

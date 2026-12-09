@@ -93,6 +93,7 @@ private:
   QMap<QString, QSize> fResized;         // image key -> frame size of a resized copy of fImageSources[key]
   mutable QMap<QString, QByteArray> fResizedPng;
   QByteArray imageBytes(const QString &key) const;
+  QStringList fDisplayFunctions;  // display.lua
   QStringList fDeviceMembers, fDeviceInit, fDeviceRender;  // C++ stubs (Device.h / Device.cpp)
 };
 
