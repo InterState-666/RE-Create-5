@@ -12,6 +12,10 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QPointer>
+#include <QSignalBlocker>
+#include <map>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QInputDialog>
@@ -37,6 +41,13 @@ namespace recreate {
 namespace media = re::edit::media;
 
 namespace {
+
+// every live library view, so a change made in one (an import from a picker, a category change...) shows in all
+QList<QPointer<MediaLibraryWidget>> &instances()
+{
+  static QList<QPointer<MediaLibraryWidget>> list;
+  return list;
+}
 
 constexpr int kHashRole = Qt::UserRole;
 
@@ -255,11 +266,31 @@ MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
   });
   static_cast<LibraryGrid *>(fGrid)->setTileSize(fTileSize->value());
 
+  // library.json can also change outside this view: another view of RE Create, or RE Edit
+  fWatcher = new QFileSystemWatcher(this);
+  fReloadTimer = new QTimer(this);
+  fReloadTimer->setSingleShot(true);
+  fReloadTimer->setInterval(300);
+  connect(fReloadTimer, &QTimer::timeout, this, [this] {
+    if(fLibrary->taskState() != media::Library::TaskState::kIdle)
+    {
+      fReloadTimer->start();  // never reload in the middle of an import
+      return;
+    }
+    watchIndex();
+    if(indexStamp() != fIndexStamp)  // skip the changes this view saved itself
+      reload();
+  });
+  connect(fWatcher, &QFileSystemWatcher::fileChanged, this, [this] { fReloadTimer->start(); });
+  connect(fWatcher, &QFileSystemWatcher::directoryChanged, this, [this] { fReloadTimer->start(); });
+  instances().append(this);
+
   reload();
 }
 
 MediaLibraryWidget::~MediaLibraryWidget()
 {
+  instances().removeAll(this);
   if(fLibrary)
     fLibrary->cancelTask();  // the Library destructor joins its thread
 }
@@ -273,6 +304,68 @@ void MediaLibraryWidget::reload()
     fStatus->setText(QStringLiteral("Cannot read the library: %1").arg(qs(error)));
   fVersion = -1;
   refreshItems();
+  watchIndex();
+}
+
+QString MediaLibraryWidget::indexStamp() const
+{
+  const QFileInfo info(qs(fLibrary->indexFile()));
+  return info.exists() ? QStringLiteral("%1/%2").arg(info.lastModified().toMSecsSinceEpoch()).arg(info.size()) : QString();
+}
+
+void MediaLibraryWidget::watchIndex()
+{
+  fIndexStamp = indexStamp();
+  // library.json may be replaced (not rewritten) on save, which drops it from the watcher: add it back each time
+  const QString index = qs(fLibrary->indexFile());
+  const QString root = rootPath();
+  if(QFileInfo::exists(root) && !fWatcher->directories().contains(root))
+    fWatcher->addPath(root);
+  if(QFileInfo::exists(index) && !fWatcher->files().contains(index))
+    fWatcher->addPath(index);
+}
+
+void MediaLibraryWidget::libraryChanged()
+{
+  watchIndex();
+  for(const auto &other: instances())
+    if(other && other != this && other->rootPath() == rootPath() &&
+       other->fLibrary->taskState() == media::Library::TaskState::kIdle)
+      other->reload();
+}
+
+void MediaLibraryWidget::showImported(const QStringList &hashes)
+{
+  fLastImported = hashes;
+  if(hashes.isEmpty())
+    return;
+  // a search or a category filter would hide the new images: show them all
+  bool hidden = !fSearch->text().isEmpty();
+  const int category = fCategory->currentData().toInt();
+  for(int i = 0; !hidden && i < fGrid->count(); i++)
+  {
+    auto w = fGrid->item(i);
+    if(hashes.contains(w->data(kHashRole).toString()) && category >= 0 && w->data(Qt::UserRole + 1).toInt() != category)
+      hidden = true;
+  }
+  if(hidden)
+  {
+    QSignalBlocker b1(fSearch), b2(fCategory);
+    fSearch->clear();
+    fCategory->setCurrentIndex(0);  // All categories
+  }
+  applyFilter();
+  for(int i = 0; i < fGrid->count(); i++)
+  {
+    auto w = fGrid->item(i);
+    if(hashes.contains(w->data(kHashRole).toString()))
+    {
+      fGrid->setCurrentItem(w);
+      fGrid->scrollToItem(w, QAbstractItemView::PositionAtCenter);
+      break;
+    }
+  }
+  showDetails();
 }
 
 QMimeData *MediaLibraryWidget::mimeData(const LibraryImage &image)
@@ -434,7 +527,13 @@ void MediaLibraryWidget::importFolder()
     return;
   const QString start = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
   const QString folder = QFileDialog::getExistingDirectory(this, QStringLiteral("Import Images From Folder"), start);
-  if(folder.isEmpty())
+  if(!folder.isEmpty())
+    importFrom(folder);
+}
+
+void MediaLibraryWidget::importFrom(const QString &folder)
+{
+  if(fLibrary->taskState() != media::Library::TaskState::kIdle)
     return;
   std::filesystem::create_directories(fLibrary->root());
   fLibrary->startScan(toPath(folder), {fLibrary->root()});
@@ -498,6 +597,9 @@ void MediaLibraryWidget::pollTask()
         fLibrary->resetTask();
         break;
       }
+      fBeforeImport.clear();
+      for(const auto &item: fLibrary->items())
+        fBeforeImport << qs(item.fHash);
       fLibrary->startImport();
       fProgress = new QProgressDialog(QStringLiteral("Importing images…"), QStringLiteral("Cancel"), 0, n, this);
       fProgress->setWindowModality(Qt::WindowModal);
@@ -510,10 +612,36 @@ void MediaLibraryWidget::pollTask()
     {
       fTimer->stop();
       if(fProgress)
-        fProgress->reset();
+      {
+        fProgress->deleteLater();
+        fProgress = nullptr;
+      }
+      // show the new images before the message, so they are on screen when it closes
+      QStringList added;
+      std::map<media::Category, int> byCategory;
+      for(const auto &item: fLibrary->items())
+        if(!fBeforeImport.contains(qs(item.fHash)))
+        {
+          added << qs(item.fHash);
+          byCategory[item.fCategory]++;
+        }
+      fBeforeImport.clear();
+      refreshItems();
+      showImported(added);
+      libraryChanged();
       if(const auto *res = fLibrary->lastImport())
       {
         QString msg = QStringLiteral("%1 image(s) imported.").arg(res->fImported);
+        if(!byCategory.empty())
+        {
+          QStringList where;
+          for(const auto &[c, count]: byCategory)
+            where << QStringLiteral("%1: %2").arg(QString::fromLatin1(media::toString(c))).arg(count);
+          msg += QStringLiteral(" The first one is selected in the library (%1).").arg(where.join(QStringLiteral(", ")));
+          if(byCategory.count(media::Category::kOther) > 0)
+            msg += QStringLiteral("\n\nImages in Other have no frame count in their file name (like Knob_64frames.png). "
+                                  "Use Category and Frames… to set what they are.");
+        }
         if(res->fSkipped > 0)
           msg += QStringLiteral(" %1 skipped.").arg(res->fSkipped);
         if(!res->fErrors.empty())
@@ -541,6 +669,7 @@ void MediaLibraryWidget::setCategory(media::Category c)
     if(auto err = fLibrary->setCategory(item->fHash, c))
       QMessageBox::warning(this, QStringLiteral("Media Library"), qs(*err));
     refreshItems();
+    libraryChanged();
   }
 }
 
@@ -564,6 +693,7 @@ void MediaLibraryWidget::setFrames()
   if(auto err = fLibrary->setNumFrames(item->fHash, n))
     QMessageBox::warning(this, QStringLiteral("Media Library"), qs(*err));
   refreshItems();
+  libraryChanged();
 }
 
 void MediaLibraryWidget::removeSelected()
@@ -578,6 +708,7 @@ void MediaLibraryWidget::removeSelected()
   if(auto err = fLibrary->remove(item->fHash))
     QMessageBox::warning(this, QStringLiteral("Media Library"), qs(*err));
   refreshItems();
+  libraryChanged();
 }
 
 void MediaLibraryWidget::revealSelected()

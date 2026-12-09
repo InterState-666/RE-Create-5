@@ -11,6 +11,7 @@
 #include <optional>
 
 class QComboBox;
+class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -49,6 +50,12 @@ public:
   // Reloads the index from disk
   void reload();
 
+  // Scans a folder and imports its PNG images, asking first (what Import Folder… does after its folder dialog)
+  void importFrom(const QString &folder);
+
+  // Hashes of the images added by the last import (selected and scrolled to after it)
+  QStringList lastImported() const { return fLastImported; }
+
   static QMimeData *mimeData(const LibraryImage &image);
   static std::optional<LibraryImage> fromMimeData(const QMimeData *mime);
 
@@ -69,6 +76,12 @@ private:
   void setFrames();
   void removeSelected();
   void revealSelected();
+  // the library changed: tell every other library view of the same folder (main window panel, pickers) to reload
+  void libraryChanged();
+  // after an import: make the new images visible (clear the search, widen the category) and select the first one
+  void showImported(const QStringList &hashes);
+  void watchIndex();
+  QString indexStamp() const;
   std::optional<re::edit::media::Item> selectedItem() const;
   LibraryImage toImage(const re::edit::media::Item &item) const;
   QPixmap thumbnail(const re::edit::media::Item &item) const;
@@ -94,6 +107,11 @@ private:
   QWidget *fEmpty{};
   QTimer *fTimer{};
   QProgressDialog *fProgress{};
+  QFileSystemWatcher *fWatcher{};
+  QTimer *fReloadTimer{};
+  QStringList fBeforeImport;
+  QString fIndexStamp;
+  QStringList fLastImported;
 
   friend class LibraryGrid;
 };

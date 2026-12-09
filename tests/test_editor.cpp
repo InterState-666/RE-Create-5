@@ -2,6 +2,7 @@
 // problems are marked on their field).
 #include "Generator.h"
 #include "PanelEditor.h"
+#include "MediaLibraryWidget.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -11,6 +12,12 @@
 #include <QGraphicsView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QDir>
+#include <QImage>
+#include <QListWidget>
+#include <QTimer>
+#include <QMessageBox>
+#include <QTemporaryDir>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -337,6 +344,56 @@ private slots:
     QCOMPARE(element(QStringLiteral("GainDisplay")).target, QStringLiteral("Mix"));
     QCOMPARE(element(QStringLiteral("GainDisplay")).font, QStringLiteral("Bold LCD font"));
     QVERIFY2(fGenerator->elementErrors().isEmpty(), qPrintable(fGenerator->elementErrors().join(u'\n')));
+  }
+
+  // David: imported images did not show in the Media Library after the import
+  void mediaImportShowsNewImages()
+  {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString source = tmp.filePath(QStringLiteral("source"));
+    QVERIFY(QDir().mkpath(source));
+    QImage knob(40, 40 * 20, QImage::Format_ARGB32);
+    knob.fill(Qt::red);
+    QVERIFY(knob.save(source + QStringLiteral("/Knob_20frames.png")));
+    QImage other(50, 50, QImage::Format_ARGB32);
+    other.fill(Qt::blue);
+    QVERIFY(other.save(source + QStringLiteral("/Silver 8.png")));
+
+    MediaLibraryWidget dock(nullptr, root);    // the panel in the main window
+    MediaLibraryWidget picker(nullptr, root);  // a "Choose an Image…" dialog, open at the same time
+    auto search = picker.findChild<QLineEdit *>();
+    QComboBox *category = nullptr;
+    for(auto c: picker.findChildren<QComboBox *>())
+      if(c->itemText(0) == QStringLiteral("All categories"))
+        category = c;
+    QVERIFY(search && category);
+    category->setCurrentIndex(category->findText(QStringLiteral("Panels")));
+    search->setText(QStringLiteral("nothing matches this"));
+
+    // answer Yes / OK to the import questions
+    QTimer answer;
+    connect(&answer, &QTimer::timeout, this, [] {
+      if(auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+      {
+        auto yes = box->button(QMessageBox::Yes);
+        (yes ? yes : box->button(QMessageBox::Ok))->click();
+      }
+    });
+    answer.start(20);
+    picker.importFrom(source);
+    QTRY_COMPARE_WITH_TIMEOUT(picker.lastImported().size(), 2, 10000);
+    answer.stop();
+
+    // the filter that hid them is gone, and the first new image is selected
+    QVERIFY(search->text().isEmpty());
+    QCOMPARE(category->currentIndex(), 0);
+    auto grid = picker.findChild<QListWidget *>();
+    QVERIFY(grid->currentItem() && !grid->currentItem()->isHidden());
+    QVERIFY(picker.lastImported().contains(grid->currentItem()->data(Qt::UserRole).toString()));
+    // the other view of the library shows them too, without a restart
+    QCOMPARE(dock.findChild<QListWidget *>()->count(), 2);
   }
 };
 
