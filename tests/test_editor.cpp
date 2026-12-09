@@ -7,6 +7,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QGraphicsItem>
+#include <QGraphicsView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -25,6 +27,7 @@ class TestEditor : public QObject
   std::unique_ptr<PanelEditor> fEditor;
   std::unique_ptr<Generator> fGenerator;
   QList<Element> fElements;
+  QMap<QString, QPoint> fPositions;
   QWidget *fWindow{};
 
   void setElements(const QList<Element> &elements)
@@ -38,6 +41,8 @@ class TestEditor : public QObject
     info.productId = QStringLiteral("com.acme.EdTest");
     info.sizeInU = 2;
     info.elements = elements;
+    info.labelJacks = true;
+    info.templatePositions = fPositions;
     fGenerator = std::make_unique<Generator>(info);
     fEditor->setProject(fGenerator.get(), fElements, fGenerator->elementErrors());
   }
@@ -124,6 +129,12 @@ private slots:
     fEditor = std::make_unique<PanelEditor>();
     connect(fEditor.get(), &PanelEditor::elementsChanged, this,
             [this](const QList<Element> &elements, const QString &, int) { setElements(elements); }, Qt::QueuedConnection);
+    connect(fEditor.get(), &PanelEditor::layoutChanged, this,
+            [this](const QList<Element> &elements, const QMap<QString, QPoint> &positions, const QString &, int) {
+              fPositions = positions;
+              setElements(elements);
+            },
+            Qt::QueuedConnection);
     fWindow = new QWidget;
     auto l = new QVBoxLayout(fWindow);
     l->addWidget(fEditor.get());
@@ -138,6 +149,47 @@ private slots:
              << Element{ElementType::cv_input, QStringLiteral("GainCV"), Panel::back, 400, 300, QString()};
     setElements(elements);
   }
+  // the template's jacks and their labels move like elements (keyboard, mouse, align), with an element too
+  void templateWidgets()
+  {
+    fPositions.clear();
+    fEditor->setCurrentPanel(Panel::back);
+    QTest::qWait(30);
+    auto view = fEditor->findChild<QGraphicsView *>();
+    QGraphicsItem *jack = nullptr, *label = nullptr, *cv = nullptr;
+    for(auto item: view->scene()->items())
+    {
+      if(item->toolTip().startsWith(QStringLiteral("MainOutLeft (")))
+        jack = item;
+      if(item->toolTip().startsWith(QStringLiteral("MainOutLabel (")))
+        label = item;
+      if(item->toolTip().startsWith(QStringLiteral("GainCV (")))
+        cv = item;
+    }
+    QVERIFY(jack && label && cv);
+    QVERIFY(jack->flags() & QGraphicsItem::ItemIsMovable);
+    const QPoint home = jack->pos().toPoint();
+
+    // arrow keys: the jack, its label and an element together
+    jack->setSelected(true);
+    label->setSelected(true);
+    cv->setSelected(true);
+    view->setFocus();
+    QTest::keyClick(view->viewport(), Qt::Key_Left);
+    QTest::keyClick(view->viewport(), Qt::Key_Left);
+    QTest::qWait(50);
+    QCOMPARE(fPositions.value(QStringLiteral("back/MainOutLeft")), home - QPoint(10, 0));  // grid 5
+    QVERIFY(fPositions.contains(QStringLiteral("back/MainOutLabel")));
+    QCOMPARE(element(QStringLiteral("GainCV")).x, 390);
+    QVERIFY(fGenerator->elementErrors().isEmpty());
+
+    // back home: nothing remembered
+    QTest::keyClick(view->viewport(), Qt::Key_Right);
+    QTest::keyClick(view->viewport(), Qt::Key_Right);
+    QTest::qWait(50);
+    QVERIFY(!fPositions.contains(QStringLiteral("back/MainOutLeft")));
+  }
+
   void cleanup()
   {
     // the window owns the editor (in its layout) and the properties widget

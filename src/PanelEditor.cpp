@@ -330,11 +330,17 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
       else
         m->addAction(QString::fromUtf8(label), this, [this, how = how] { align(how); });
     }
-    connect(m, &QMenu::aboutToShow, this, [this, m] {
+    m->addSeparator();
+    auto reset = m->addAction(QStringLiteral("Put Template Jacks && Labels Back"), this, [this] {
+      applyLayout(fElements, {}, QStringLiteral("Reset Template Positions"));
+    });
+    connect(m, &QMenu::aboutToShow, this, [this, m, reset] {
       const auto n = selectedIndexes().size();
       const auto actions = m->actions();
-      for(int i = 0; i < actions.size(); ++i)
-        actions[i]->setEnabled(i < actions.size() - 2 ? n >= 1 : n >= 3);
+      // align (1+), distribute (3+), then the reset
+      for(int i = 0; i < actions.size() - 2; ++i)
+        actions[i]->setEnabled(i < actions.size() - 4 ? n >= 1 : n >= 3);
+      reset->setEnabled(!fTemplatePositions.isEmpty());
     });
     fAlign->setMenu(m);
   }
@@ -968,9 +974,24 @@ void PanelEditor::rebuildScene()
   const QSize size(fGenerator->width(), fGenerator->height(panel));
   fScene->setSceneRect(0, 0, size.width(), size.height());
 
-  // background with the template widgets (tape, sockets, placeholder), not movable
-  auto bg = fScene->addPixmap(QPixmap::fromImage(fGenerator->panelPreview(panel, false)));
+  // background; the template widgets (tape, jacks and their labels, placeholder) can be moved like elements
+  auto bg = fScene->addPixmap(QPixmap::fromImage(fGenerator->panelPreview(panel, false, false)));
   bg->setZValue(-1);
+  fTemplatePositions = fGenerator->info().templatePositions;
+  fTemplate.clear();
+  for(const auto &t: fGenerator->templateWidgets(panel))
+    fTemplate << TemplateItemInfo{t.id, t.node, t.image, t.pos, t.home};
+  for(int t = 0; t < fTemplate.size(); t++)
+  {
+    const auto &info = fTemplate[t];
+    auto item = new ElementItem(this, -t - 1, QStringLiteral("template:") + info.id, info.image, info.image.size(), size);
+    item->setPos(info.pos);
+    item->setZValue(-0.5);
+    item->setToolTip(QStringLiteral("%1 (from the template: drag to move it)").arg(info.node));
+    fScene->addItem(item);
+    if(keep.contains(item->name()))
+      item->setSelected(true);
+  }
 
   for(int i = 0; i < fElements.size(); i++)
   {
@@ -1063,6 +1084,14 @@ QPoint PanelEditor::guideSnap(int index, QRect r)
     xs << o.left() << o.center().x() << o.left() + o.width();
     ys << o.top() << o.center().y() << o.top() + o.height();
   }
+  for(int t = 0; t < fTemplate.size(); t++)
+  {
+    if(-t - 1 == index)
+      continue;
+    const QRect o(fTemplate[t].pos, fTemplate[t].image.size());
+    xs << o.left() << o.center().x() << o.left() + o.width();
+    ys << o.top() << o.center().y() << o.top() + o.height();
+  }
   auto best = [threshold](const QList<int> &lines, std::initializer_list<int> mine, int &delta, int &at) {
     double bestDist = threshold + 1;
     for(int m: mine)
@@ -1138,7 +1167,9 @@ void PanelEditor::align(Align how)
   if(sel.isEmpty())
     return;
   QList<Element> elements = fElements;
-  auto rect = [this, &elements](int i) { return QRect(QPoint(elements[i].x, elements[i].y), elementSize(elements[i])); };
+  QMap<QString, QPoint> positions = fTemplatePositions;
+  auto rect = [&](int i) { return itemRect(i, elements, positions); };
+  auto move = [&](int i, int x, int y) { setItemPos(i, QPoint(x, y), elements, positions); };
 
   // reference: the selection's bounds, or the panel for a single element
   QRect bounds;
@@ -1154,7 +1185,7 @@ void PanelEditor::align(Align how)
       return;
     const bool h = how == Align::distributeH;
     QList<int> order = sel;
-    std::sort(order.begin(), order.end(), [&](int a, int b) { return h ? elements[a].x < elements[b].x : elements[a].y < elements[b].y; });
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return h ? rect(a).x() < rect(b).x() : rect(a).y() < rect(b).y(); });
     int total = 0;
     for(int i: order)
       total += h ? rect(i).width() : rect(i).height();
@@ -1163,8 +1194,9 @@ void PanelEditor::align(Align how)
     double at = h ? bounds.left() : bounds.top();
     for(int i: order)
     {
-      (h ? elements[i].x : elements[i].y) = int(std::lround(at));
-      at += (h ? rect(i).width() : rect(i).height()) + gap;
+      const QRect r = rect(i);
+      move(i, h ? int(std::lround(at)) : r.x(), h ? r.y() : int(std::lround(at)));
+      at += (h ? r.width() : r.height()) + gap;
     }
   }
   else
@@ -1174,18 +1206,18 @@ void PanelEditor::align(Align how)
       const QRect r = rect(i);
       switch(how)
       {
-        case Align::left: elements[i].x = bounds.left(); break;
-        case Align::hcenter: elements[i].x = bounds.left() + (bounds.width() - r.width()) / 2; break;
-        case Align::right: elements[i].x = bounds.left() + bounds.width() - r.width(); break;
-        case Align::top: elements[i].y = bounds.top(); break;
-        case Align::vcenter: elements[i].y = bounds.top() + (bounds.height() - r.height()) / 2; break;
-        case Align::bottom: elements[i].y = bounds.top() + bounds.height() - r.height(); break;
+        case Align::left: move(i, bounds.left(), r.y()); break;
+        case Align::hcenter: move(i, bounds.left() + (bounds.width() - r.width()) / 2, r.y()); break;
+        case Align::right: move(i, bounds.left() + bounds.width() - r.width(), r.y()); break;
+        case Align::top: move(i, r.x(), bounds.top()); break;
+        case Align::vcenter: move(i, r.x(), bounds.top() + (bounds.height() - r.height()) / 2); break;
+        case Align::bottom: move(i, r.x(), bounds.top() + bounds.height() - r.height()); break;
         default: break;
       }
     }
   }
   const QString selected = fSelected;
-  apply(elements, sel.size() == 1 ? QStringLiteral("Align to Panel") : QStringLiteral("Align Elements"));
+  applyLayout(elements, positions, sel.size() == 1 ? QStringLiteral("Align to Panel") : QStringLiteral("Align Elements"));
   fSelected = selected;
 }
 
@@ -1661,43 +1693,79 @@ void PanelEditor::removeSelected()
 
 void PanelEditor::nudge(int dx, int dy)
 {
-  QStringList names;
+  QList<int> items;
   for(auto item: fScene->selectedItems())
     if(auto e = dynamic_cast<ElementItem *>(item))
-      names << fElements.value(e->index()).name;
-  if(names.isEmpty())
+      items << e->index();
+  if(items.isEmpty())
     return;
   QList<Element> elements = fElements;
+  QMap<QString, QPoint> positions = fTemplatePositions;
   const QSize panelSize(fGenerator->width(), fGenerator->height(currentPanel()));
-  for(auto &e: elements)
+  for(int i: items)
   {
-    if(!names.contains(e.name))
-      continue;
-    const QSize s = elementSize(e);
-    e.x = qBound(0, e.x + dx, qMax(0, panelSize.width() - s.width()));
-    e.y = qBound(0, e.y + dy, qMax(0, panelSize.height() - s.height()));
+    const QRect r = itemRect(i, elements, positions);
+    setItemPos(i,
+               QPoint(qBound(0, r.x() + dx, qMax(0, panelSize.width() - r.width())),
+                      qBound(0, r.y() + dy, qMax(0, panelSize.height() - r.height()))),
+               elements, positions);
   }
-  apply(elements, QStringLiteral("Move Element"), kNudgeMerge);
+  applyLayout(elements, positions, QStringLiteral("Move Element"), kNudgeMerge);
 }
 
 void PanelEditor::moved(int index, QPoint pos)
 {
-  if(index < 0 || index >= fElements.size())
+  if(index >= fElements.size() || -index - 1 >= fTemplate.size())
     return;
   // the other selected elements moved with it
   QList<Element> elements = fElements;
+  QMap<QString, QPoint> positions = fTemplatePositions;
   for(auto item: fScene->selectedItems())
-  {
     if(auto e = dynamic_cast<ElementItem *>(item))
-    {
-      elements[e->index()].x = int(e->pos().x());
-      elements[e->index()].y = int(e->pos().y());
-    }
+      setItemPos(e->index(), e->pos().toPoint(), elements, positions);
+  setItemPos(index, pos, elements, positions);
+  if(index >= 0)
+    fSelected = elements[index].name;
+  applyLayout(elements, positions, index >= 0 ? QStringLiteral("Move Element") : QStringLiteral("Move Template Widget"));
+}
+
+QRect PanelEditor::itemRect(int index, const QList<Element> &elements, const QMap<QString, QPoint> &positions)
+{
+  if(index >= 0)
+    return QRect(QPoint(elements[index].x, elements[index].y), elementSize(elements[index]));
+  const auto &t = fTemplate[-index - 1];
+  return QRect(positions.value(t.id, t.home), t.image.size());
+}
+
+void PanelEditor::setItemPos(int index, QPoint pos, QList<Element> &elements, QMap<QString, QPoint> &positions) const
+{
+  if(index >= 0)
+  {
+    elements[index].x = pos.x();
+    elements[index].y = pos.y();
+    return;
   }
-  elements[index].x = pos.x();
-  elements[index].y = pos.y();
-  fSelected = elements[index].name;
-  apply(elements, QStringLiteral("Move Element"));
+  // back where the template puts it: nothing to remember
+  const auto &t = fTemplate[-index - 1];
+  if(pos == t.home)
+    positions.remove(t.id);
+  else
+    positions.insert(t.id, pos);
+}
+
+void PanelEditor::applyLayout(const QList<Element> &elements, const QMap<QString, QPoint> &positions,
+                              const QString &description, int mergeId)
+{
+  if(positions == fTemplatePositions)
+  {
+    apply(elements, description, mergeId);
+    return;
+  }
+  fElements = elements;
+  fTemplatePositions = positions;
+  for(auto &t: fTemplate)
+    t.pos = positions.value(t.id, t.home);
+  emit layoutChanged(elements, positions, description, mergeId);
 }
 
 void PanelEditor::chooseImage(bool fromLibrary)

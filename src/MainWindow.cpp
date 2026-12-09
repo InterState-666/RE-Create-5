@@ -76,6 +76,35 @@ QWidget *withDesc(QWidget *field, const QString &desc)
 } // namespace
 
 namespace {
+// A move of template widgets (and of the elements moved with them), undoable
+class LayoutCommand : public QUndoCommand
+{
+public:
+  LayoutCommand(MainWindow *w, QList<Element> elementsBefore, QMap<QString, QPoint> before, QList<Element> elementsAfter,
+                QMap<QString, QPoint> after, const QString &text, int mergeId)
+    : QUndoCommand(text), fWindow(w), fElementsBefore(std::move(elementsBefore)), fBefore(std::move(before)),
+      fElementsAfter(std::move(elementsAfter)), fAfter(std::move(after)), fMergeId(mergeId)
+  {}
+  void undo() override { fWindow->setLayout(fElementsBefore, fBefore); }
+  void redo() override { fWindow->setLayout(fElementsAfter, fAfter); }
+  int id() const override { return fMergeId < 0 ? -1 : 100 + fMergeId; }
+  bool mergeWith(const QUndoCommand *other) override
+  {
+    auto o = static_cast<const LayoutCommand *>(other);
+    fElementsAfter = o->fElementsAfter;
+    fAfter = o->fAfter;
+    return true;
+  }
+
+private:
+  MainWindow *fWindow;
+  QList<Element> fElementsBefore;
+  QMap<QString, QPoint> fBefore;
+  QList<Element> fElementsAfter;
+  QMap<QString, QPoint> fAfter;
+  int fMergeId;
+};
+
 // One edit of the build sheet overview (typing merges into one step)
 class OverviewCommand : public QUndoCommand
 {
@@ -284,6 +313,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   connect(fSize, &QComboBox::currentIndexChanged, this, &MainWindow::refresh);
   // queued: the editor rebuilds its scene, which must not happen inside its own mouse handler
   connect(fEditor, &PanelEditor::elementsChanged, this, &MainWindow::onElementsChanged, Qt::QueuedConnection);
+  connect(fEditor, &PanelEditor::layoutChanged, this,
+          [this](const QList<Element> &elements, const QMap<QString, QPoint> &positions, const QString &description, int mergeId) {
+            if(elements == fElements && positions == fTemplatePositions)
+              return;
+            fUndo->push(new LayoutCommand(this, fElements, fTemplatePositions, elements, positions, description, mergeId));
+          },
+          Qt::QueuedConnection);
   connect(fLibrary, &MediaLibraryWidget::imageActivated, this, [this](const LibraryImage &image) {
     fPreviewTabs->setCurrentWidget(fEditor);
     fEditor->addLibraryImage(image);
@@ -380,6 +416,7 @@ REInfo MainWindow::currentInfo() const
   info.elements = fElements;
   info.overview = fOverview;
   info.labelJacks = fLabelJacks->isChecked();
+  info.templatePositions = fTemplatePositions;
   return info;
 }
 
@@ -439,6 +476,13 @@ private:
   int fMergeId;
 };
 } // namespace
+
+void MainWindow::setLayout(const QList<Element> &elements, const QMap<QString, QPoint> &positions)
+{
+  fElements = elements;
+  fTemplatePositions = positions;
+  refresh();
+}
 
 void MainWindow::setOverview(const QString &overview)
 {
@@ -629,6 +673,7 @@ void MainWindow::newProject()
   fVersion = QStringLiteral("1.0.0d1");
   fElements.clear();
   fOverview.clear();
+  fTemplatePositions.clear();
   {
     QSignalBlocker block(fLabelJacks);
     fLabelJacks->setChecked(QSettings().value(QStringLiteral("labelJacks"), true).toBool());
@@ -675,6 +720,7 @@ bool MainWindow::openProjectFolder(const QString &folder)
   fVersion = p->info.version;
   fElements = p->info.elements;
   fOverview = p->info.overview;
+  fTemplatePositions = p->info.templatePositions;
   {
     // projects made before keep their files: labels only when they had them
     QSignalBlocker block(fLabelJacks);

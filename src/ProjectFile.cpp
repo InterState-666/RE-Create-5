@@ -26,6 +26,13 @@ QJsonObject toJson(const REInfo &info)
                      {QStringLiteral("device_height_ru"), info.sizeInU}};
   if(info.labelJacks)
     o.insert(QStringLiteral("label_jacks"), true);
+  if(!info.templatePositions.isEmpty())
+  {
+    QJsonObject positions;
+    for(auto it = info.templatePositions.begin(); it != info.templatePositions.end(); ++it)
+      positions.insert(it.key(), QJsonArray{it.value().x(), it.value().y()});
+    o.insert(QStringLiteral("template_positions"), positions);
+  }
   return o;
 }
 
@@ -158,6 +165,15 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
     deviceTypeFromString(info.value(QStringLiteral("device_type")).toString(), p.info.type);
     p.info.sizeInU = info.value(QStringLiteral("device_height_ru")).toInt(1);
     p.info.labelJacks = info.value(QStringLiteral("label_jacks")).toBool(false);
+    {
+      const auto positions = info.value(QStringLiteral("template_positions")).toObject();
+      for(auto it = positions.begin(); it != positions.end(); ++it)
+      {
+        const auto xy = it.value().toArray();
+        if(xy.size() == 2)
+          p.info.templatePositions.insert(it.key(), QPoint(xy[0].toInt(), xy[1].toInt()));
+      }
+    }
 
     p.info.overview = root.value(QStringLiteral("build_sheet")).toObject().value(QStringLiteral("overview")).toString();
     for(const auto &v: root.value(QStringLiteral("elements")).toArray())

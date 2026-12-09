@@ -6,6 +6,8 @@
 
 #include <QGraphicsView>
 #include <QHash>
+#include <QMap>
+#include <QPoint>
 #include <QImage>
 #include <QWidget>
 
@@ -27,6 +29,14 @@ class QToolButton;
 namespace recreate {
 
 class Generator;
+struct TemplateItemInfo
+{
+  QString id;
+  QString node;
+  QImage image;
+  QPoint pos;
+  QPoint home;
+};
 class PanelView;
 
 class PanelEditor : public QWidget
@@ -62,6 +72,9 @@ public:
 signals:
   // The user changed the elements: the window records it (undo) and calls setProject again
   void elementsChanged(const QList<recreate::Element> &elements, const QString &description, int mergeId = -1);
+  // Template widgets moved (with or without elements): positions as in REInfo::templatePositions
+  void layoutChanged(const QList<recreate::Element> &elements, const QMap<QString, QPoint> &templatePositions,
+                     const QString &description, int mergeId = -1);
 
 private:
   friend class PanelView;
@@ -78,6 +91,11 @@ private:
   void resized(int index, QSize size);
   QList<int> selectedIndexes() const;
   void setSize(int w, int h);
+  // Elements (index >= 0) and template widgets (index -1, -2... for fTemplate[0], [1]...) on the current panel
+  QRect itemRect(int index, const QList<Element> &elements, const QMap<QString, QPoint> &positions);
+  void setItemPos(int index, QPoint pos, QList<Element> &elements, QMap<QString, QPoint> &positions) const;
+  void applyLayout(const QList<Element> &elements, const QMap<QString, QPoint> &positions, const QString &description,
+                   int mergeId = -1);
   // A label (or a value display) for e, placed under it (above when there is no room), with an unused name
   Element labelFor(const Element &e, const QList<Element> &existing);
   Element displayFor(const Element &e, const QList<Element> &existing);
@@ -101,6 +119,8 @@ private:
   QStringList fErrors;
   QString fSelected;  // name of the selected element
   QHash<QString, QImage> fFrames;
+  QList<struct TemplateItemInfo> fTemplate;      // template widgets of the current panel
+  QMap<QString, QPoint> fTemplatePositions;      // as in the project
 
   QComboBox *fPanel{};
   QToolButton *fAdd{};

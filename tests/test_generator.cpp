@@ -539,6 +539,48 @@ private slots:
       QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
   }
 
+  // The template's widgets can be moved: their new place is in device_2D.lua and RECreate.json
+  void templatePositions()
+  {
+    REInfo info = testInfo(DeviceType::studio_fx, 1);
+    info.labelJacks = true;
+    const auto home = Generator(info).templateWidgets(Panel::back);
+    QPoint outLeft;
+    for(const auto &t: home)
+      if(t.node == QStringLiteral("MainOutLeft"))
+        outLeft = t.pos;
+    QVERIFY(!outLeft.isNull());
+
+    info.templatePositions.insert(QStringLiteral("back/MainOutLeft"), QPoint(300, 100));
+    info.templatePositions.insert(QStringLiteral("back/MainOutLabel"), QPoint(100, 110));
+    Generator gen(info);
+    QVERIFY2(gen.elementErrors().isEmpty(), qPrintable(gen.elementErrors().join(u'\n')));
+    const auto files = gen.generateFiles();
+    QString d2d;
+    for(const auto &f: files)
+      if(f.path == QStringLiteral("GUI2D/device_2D.lua"))
+        d2d = QString::fromUtf8(f.content);
+    QVERIFY2(d2d.contains(QStringLiteral("back[\"MainOutLeft\"] = { offset = { 300, 100 }, ")), qPrintable(d2d));
+    QVERIFY(d2d.contains(QStringLiteral("back[\"MainOutLabel\"] = { offset = { 100, 110 }, ")));
+    for(const auto &t: gen.templateWidgets(Panel::back))
+      if(t.node == QStringLiteral("MainOutLeft"))
+      {
+        QCOMPARE(t.pos, QPoint(300, 100));
+        QCOMPARE(t.home, outLeft);
+      }
+
+    // off the panel: a problem
+    REInfo bad = info;
+    bad.templatePositions.insert(QStringLiteral("back/MainOutLeft"), QPoint(5000, 100));
+    QVERIFY(Generator(bad).elementErrors().join(u' ').contains(QStringLiteral("MainOutLeft: does not fit")));
+
+    // remembered
+    QTemporaryDir dir;
+    const QString root = dir.filePath(gen.rootName());
+    QCOMPARE(updateFolder(root, files, {}, projectFileContent(info, gen, files)).error, QString());
+    QCOMPARE(openProject(root, nullptr)->info.templatePositions, info.templatePositions);
+  }
+
   void elementsResized()
   {
     REInfo info = testInfo(DeviceType::studio_fx, 1);

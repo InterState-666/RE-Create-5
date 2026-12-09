@@ -260,7 +260,51 @@ void Generator::build()
       break;
   }
 
+  // template widgets moved by the user
+  for(auto &prop: fProps)
+    for(auto &w: prop.widgets)
+    {
+      const QString id = templateId(w.panel, w.node);
+      fTemplateHome.insert(id, QPoint(w.x, w.y));
+      if(fInfo.templatePositions.contains(id))
+      {
+        const QPoint p = fInfo.templatePositions.value(id);
+        const QImage img = loadImage(w.image);
+        const QSize s(img.width(), img.height() / qMax(1, w.frames));
+        if(p.x() < 0 || p.y() < 0 || p.x() + s.width() > width() || p.y() + s.height() > height(w.panel))
+          fElementErrors << QStringLiteral("%1: does not fit on the %2 panel at %3, %4.")
+                              .arg(w.node, toString(w.panel)).arg(p.x()).arg(p.y());
+        else
+        {
+          w.x = p.x();
+          w.y = p.y();
+        }
+      }
+    }
+
   buildElements();
+}
+
+QString Generator::templateId(Panel p, const QString &node) { return toString(p) + u'/' + node; }
+
+QList<Generator::TemplateWidget> Generator::templateWidgets(Panel p) const
+{
+  QList<TemplateWidget> list;
+  for(const auto &prop: fProps)
+  {
+    if(prop.element)
+      continue;
+    for(const auto &w: prop.widgets)
+    {
+      if(w.panel != p)
+        continue;
+      const QImage strip = loadImage(w.image);
+      const QString id = templateId(p, w.node);
+      list << TemplateWidget{id, p, w.node, strip.copy(0, 0, strip.width(), strip.height() / qMax(1, w.frames)),
+                             QPoint(w.x, w.y), fTemplateHome.value(id, QPoint(w.x, w.y))};
+    }
+  }
+  return list;
 }
 
 void Generator::buildElements()
@@ -814,13 +858,13 @@ QImage Generator::panelImage(Panel p) const
   return img;
 }
 
-QImage Generator::panelPreview(Panel p, bool withElements) const
+QImage Generator::panelPreview(Panel p, bool withElements, bool withTemplate) const
 {
   QImage img = panelImage(p);
   QPainter painter(&img);
   for(const auto &prop: fProps)
   {
-    if(prop.element && !withElements)
+    if((prop.element && !withElements) || (!prop.element && !withTemplate))
       continue;
     for(const auto &w: prop.widgets)
     {

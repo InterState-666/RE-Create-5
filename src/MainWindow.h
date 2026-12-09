@@ -46,6 +46,9 @@ public:
   // Build sheet overview (setOverview does not record an undo step)
   QString overview() const { return fOverview; }
   void setOverview(const QString &overview);
+  // Where the template's widgets were moved (setLayout does not record an undo step)
+  QMap<QString, QPoint> templatePositions() const { return fTemplatePositions; }
+  void setLayout(const QList<Element> &elements, const QMap<QString, QPoint> &positions);
 
 protected:
   void closeEvent(QCloseEvent *event) override;
@@ -92,6 +95,7 @@ private:
   PanelEditor *fEditor{};
   BuildSheetWidget *fBuildSheet{};
   QString fOverview;
+  QMap<QString, QPoint> fTemplatePositions;
   QUndoStack *fUndo{};
   QList<Element> fElements;
   bool fProductIdEdited = false;

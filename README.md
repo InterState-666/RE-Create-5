@@ -110,6 +110,11 @@ panel: AUDIO IN and AUDIO OUT next to each stereo pair and L / R over the jacks 
 instruments: outputs; note players and helpers have no jacks), and names them in Reason ("Main Out Left") instead
 of the web form's "TBD". Turn it off to get exactly the web form's files. Projects made before keep their files.
 
+The template's widgets (the jacks and their labels, the placeholder, the device name tape) can be moved like
+elements: drag them, nudge them with the arrow keys, select them together with elements, align them. Their new
+places are kept in `RECreate.json` and written to `device_2D.lua`; **Align > Put Template Jacks & Labels Back**
+returns them to where the template puts them. Not moved, they stay exactly as the template writes them.
+
 A **Label** is static text: it is drawn into an image (font size, bold, color) and placed on the panel like a decal,
 the way panel labels are usually drawn onto the panel graphics. With **Label new elements** on (toolbar), every
 knob, button, slider and socket you add gets a label under it, named after it; **Label & Display > Label** adds one

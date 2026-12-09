@@ -36,7 +36,20 @@ public:
   QImage panelImage(Panel p) const;
   // Background plus tape, sockets and placeholder (and the elements unless withElements is false), for on-screen
   // preview; filmstrips show their first frame
-  QImage panelPreview(Panel p, bool withElements = true) const;
+  QImage panelPreview(Panel p, bool withElements = true, bool withTemplate = true) const;
+
+  // The template's widgets (jacks, their labels, placeholder, device name), which can be moved
+  struct TemplateWidget
+  {
+    QString id;     // "<panel>/<node>", the key of REInfo::templatePositions
+    Panel panel;
+    QString node;
+    QImage image;   // first frame
+    QPoint pos;     // where it is (moved or not)
+    QPoint home;    // where the template puts it
+  };
+  QList<TemplateWidget> templateWidgets(Panel p) const;
+  static QString templateId(Panel p, const QString &node);
 
   // Problems with the elements (also part of errors() after generateFiles)
   QStringList elementErrors() const { return fElementErrors; }
@@ -47,6 +60,8 @@ public:
 
   // Image key (file name in GUI2D without .png) used by an element, empty if none / unknown
   QString elementImageKey(const QString &name) const { return fElementKeys.value(name); }
+
+  const REInfo &info() const { return fInfo; }
 
   // Name of the root folder / zip, e.g. "com.acme.Blank-plugin"
   QString rootName() const;
@@ -94,6 +109,7 @@ private:
   mutable QMap<QString, QByteArray> fResizedPng;
   QByteArray imageBytes(const QString &key) const;
   QStringList fDisplayFunctions;  // display.lua
+  QMap<QString, QPoint> fTemplateHome;  // template widget -> where the template puts it
   static QString jackUiName(const QString &node);
   QStringList fDeviceMembers, fDeviceInit, fDeviceRender;  // C++ stubs (Device.h / Device.cpp)
 };
