@@ -18,7 +18,9 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QScrollBar>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -103,6 +105,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   auto form = new QFormLayout(formWidget);
   form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
   form->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
+  // labels above their field: the fields and descriptions get the whole width of the side panel
+  form->setRowWrapPolicy(QFormLayout::WrapAllRows);
 
   auto intro = new QLabel(QStringLiteral("Fill out the form to generate a blank Rack Extension that builds with re-cmake "
                                          "(RE SDK %1, Reason 14+).").arg(QLatin1String(kSdkVersion)));
@@ -160,11 +164,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fSaveZip = new QPushButton(QStringLiteral("Save as Zip…"));
   fPreview = new QPushButton(QStringLiteral("Preview in Recon…"));
   fPreview->setToolTip(QStringLiteral("Builds a temporary copy and opens it in Recon (removed when you save or quit)"));
-  auto buttons = new QHBoxLayout;
-  buttons->addWidget(fPreview);
-  buttons->addStretch();
-  buttons->addWidget(fSaveZip);
-  buttons->addWidget(fSaveFolder);
+  // two rows: three buttons side by side are wider than the panel with macOS button padding
+  auto buttons = new QGridLayout;
+  buttons->addWidget(fSaveFolder, 0, 0, 1, 2);
+  buttons->addWidget(fPreview, 1, 0);
+  buttons->addWidget(fSaveZip, 1, 1);
   form->addRow(buttons);
 
   // preview
@@ -192,7 +196,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   formScroll->setWidgetResizable(true);
   formScroll->setFrameShape(QFrame::NoFrame);
   formScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  formScroll->setMinimumWidth(360);
+  // never narrower than the form: nothing is cut off at the right edge (the text wraps, it does not scroll sideways)
+  formScroll->setMinimumWidth(qMax(360, formWidget->minimumSizeHint().width() +
+                                          formScroll->verticalScrollBar()->sizeHint().width() + 4));
 
   // the panel editor is the main area; the element and device settings dock on the left, the media library on the right
   setCentralWidget(fPreviewTabs);
