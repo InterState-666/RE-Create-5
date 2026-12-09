@@ -34,8 +34,9 @@ public:
 
   // Background image written to GUI2D/Panel_<panel>.png
   QImage panelImage(Panel p) const;
-  // Background plus tape, sockets and placeholder, for on-screen preview
-  QImage panelPreview(Panel p) const;
+  // Background plus tape, sockets and placeholder (and the elements unless withElements is false), for on-screen
+  // preview; filmstrips show their first frame
+  QImage panelPreview(Panel p, bool withElements = true) const;
 
   // Problems with the elements (also part of errors() after generateFiles)
   QStringList elementErrors() const { return fElementErrors; }
@@ -66,6 +67,7 @@ private:
     QList<QPair<QString, QString>> texts;
     QStringList images;
     bool pair = false;  // stereo pair: device2D / hdgui entries joined with trailing spaces
+    bool element = false;  // added by an element (not part of the template)
   };
 
   void build();

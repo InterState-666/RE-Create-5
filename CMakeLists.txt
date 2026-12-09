@@ -48,6 +48,7 @@ qt_add_executable(RECreate MACOSX_BUNDLE
   src/main.cpp
   src/MainWindow.h src/MainWindow.cpp
   src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp
+  src/PanelEditor.h src/PanelEditor.cpp
   resources/icon.qrc
   "${RECREATE_ICNS}"
 )

@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "MediaLibraryWidget.h"
+#include "PanelEditor.h"
 #include "ProjectWriter.h"
 
 #include <QComboBox>
@@ -27,6 +28,7 @@
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTimer>
+#include <QUndoStack>
 #include <QVBoxLayout>
 
 namespace recreate {
@@ -124,20 +126,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
   // preview
   fPreviewTabs = new QTabWidget;
-  {
-    auto w = new QWidget;
-    auto v = new QVBoxLayout(w);
-    fPanel = new QComboBox;
-    v->addWidget(fPanel);
-    fPanelImage = new QLabel;
-    fPanelImage->setAlignment(Qt::AlignCenter);
-    fPanelScroll = new QScrollArea;
-    fPanelScroll->setWidget(fPanelImage);
-    fPanelScroll->setWidgetResizable(true);
-    fPanelScroll->viewport()->installEventFilter(this);
-    v->addWidget(fPanelScroll, 1);
-    fPreviewTabs->addTab(w, QStringLiteral("Panels"));
-  }
+  fUndo = new QUndoStack(this);
+  fEditor = new PanelEditor;
+  fPreviewTabs->addTab(fEditor, QStringLiteral("Panels"));
   {
     auto split = new QSplitter;
     fFileList = new QListWidget;
@@ -172,6 +163,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fLibraryDock->setWidget(fLibrary);
   addDockWidget(Qt::BottomDockWidgetArea, fLibraryDock);
   QTimer::singleShot(0, this, [this] { resizeDocks({fLibraryDock}, {300}, Qt::Vertical); });
+  auto editMenu = menuBar()->addMenu(QStringLiteral("Edit"));
+  auto undo = fUndo->createUndoAction(this, QStringLiteral("Undo"));
+  undo->setShortcut(QKeySequence::Undo);
+  auto redo = fUndo->createRedoAction(this, QStringLiteral("Redo"));
+  redo->setShortcut(QKeySequence::Redo);
+  editMenu->addAction(undo);
+  editMenu->addAction(redo);
   auto viewMenu = menuBar()->addMenu(QStringLiteral("View"));
   auto libraryAction = fLibraryDock->toggleViewAction();
   libraryAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+L")));
@@ -183,7 +181,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(e, &QLineEdit::textChanged, this, &MainWindow::refresh);
   connect(fType, &QComboBox::currentIndexChanged, this, &MainWindow::refresh);
   connect(fSize, &QComboBox::currentIndexChanged, this, &MainWindow::refresh);
-  connect(fPanel, &QComboBox::currentIndexChanged, this, &MainWindow::showPanel);
+  // queued: the editor rebuilds its scene, which must not happen inside its own mouse handler
+  connect(fEditor, &PanelEditor::elementsChanged, this, &MainWindow::onElementsChanged, Qt::QueuedConnection);
+  connect(fLibrary, &MediaLibraryWidget::imageActivated, this, [this](const LibraryImage &image) {
+    fPreviewTabs->setCurrentWidget(fEditor);
+    fEditor->addLibraryImage(image);
+  });
   connect(fFileList, &QListWidget::currentRowChanged, this, &MainWindow::showFile);
   connect(fSaveZip, &QPushButton::clicked, this, &MainWindow::saveZip);
   connect(fSaveFolder, &QPushButton::clicked, this, &MainWindow::saveFolder);
@@ -239,35 +242,22 @@ REInfo MainWindow::currentInfo() const
   info.productId = fProductId->text();
   deviceTypeFromString(fType->currentData().toString(), info.type);
   info.sizeInU = fSize->currentData().toInt();
+  info.elements = fElements;
   return info;
 }
 
 void MainWindow::refresh()
 {
   const REInfo info = currentInfo();
-  const QStringList errors = validate(info);
+  fGenerator = std::make_unique<Generator>(info);
+  const QStringList errors = validate(info) + fGenerator->elementErrors();
   fErrors->setText(errors.join(u'\n'));
   fErrors->setVisible(!errors.isEmpty());
   fSaveZip->setEnabled(errors.isEmpty());
   fSaveFolder->setEnabled(errors.isEmpty());
 
-  fGenerator = std::make_unique<Generator>(info);
-
-  // the preview works even with an incomplete form (like the panel preview on the web page after generation)
-  const int previous = fPanel->currentIndex();
-  {
-    QSignalBlocker block(fPanel);
-    fPanel->clear();
-    for(auto p: fGenerator->availablePanels())
-    {
-      QString name = toString(p);
-      name.replace(u'_', u' ');
-      name[0] = name[0].toUpper();
-      fPanel->addItem(name, int(p));
-    }
-    fPanel->setCurrentIndex(previous >= 0 && previous < fPanel->count() ? previous : 0);
-  }
-  showPanel(fPanel->currentIndex());
+  // the panels work even with an incomplete form
+  fEditor->setProject(fGenerator.get(), fElements, fGenerator->elementErrors());
 
   const QString currentFile = fFileList->currentItem() ? fFileList->currentItem()->text() : QStringLiteral("info.lua");
   fFiles = errors.isEmpty() ? fGenerator->generateFiles() : QList<GeneratedFile>{};
@@ -284,29 +274,44 @@ void MainWindow::refresh()
     fFileView->setPlainText(QStringLiteral("Complete the form to preview the generated files."));
 }
 
-void MainWindow::showPanel(int index)
+namespace {
+// One change of the elements (add, move, edit, remove), undoable
+class ElementsCommand : public QUndoCommand
 {
-  if(!fGenerator || index < 0)
-    return;
-  const auto panel = Panel(fPanel->itemData(index).toInt());
-  fPanelPreview = fGenerator->panelPreview(panel);
-  updatePanelPixmap();
+public:
+  ElementsCommand(MainWindow *w, QList<Element> before, QList<Element> after, const QString &text, int mergeId)
+    : QUndoCommand(text), fWindow(w), fBefore(std::move(before)), fAfter(std::move(after)), fMergeId(mergeId)
+  {}
+  void undo() override { fWindow->setElements(fBefore); }
+  void redo() override { fWindow->setElements(fAfter); }
+  int id() const override { return fMergeId; }
+  bool mergeWith(const QUndoCommand *other) override
+  {
+    // consecutive arrow key nudges are one step
+    if(other->id() != fMergeId)
+      return false;
+    fAfter = static_cast<const ElementsCommand *>(other)->fAfter;
+    return true;
+  }
+
+private:
+  MainWindow *fWindow;
+  QList<Element> fBefore, fAfter;
+  int fMergeId;
+};
+} // namespace
+
+void MainWindow::setElements(const QList<Element> &elements)
+{
+  fElements = elements;
+  refresh();
 }
 
-void MainWindow::updatePanelPixmap()
+void MainWindow::onElementsChanged(const QList<Element> &elements, const QString &description, int mergeId)
 {
-  if(fPanelPreview.isNull())
+  if(elements == fElements)
     return;
-  // hi-res panels are 3770 px wide: fit them to the visible width
-  const int w = qMax(100, fPanelScroll->viewport()->width() - 8);
-  fPanelImage->setPixmap(QPixmap::fromImage(fPanelPreview.scaledToWidth(w, Qt::SmoothTransformation)));
-}
-
-bool MainWindow::eventFilter(QObject *watched, QEvent *event)
-{
-  if(watched == fPanelScroll->viewport() && event->type() == QEvent::Resize)
-    updatePanelPixmap();
-  return QMainWindow::eventFilter(watched, event);
+  fUndo->push(new ElementsCommand(this, fElements, elements, description, mergeId));
 }
 
 void MainWindow::showFile(int row)

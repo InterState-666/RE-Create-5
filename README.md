@@ -34,6 +34,14 @@ A background replaces `Panel_<panel>.png` and must be exactly the panel size. Wi
 byte-identical to the web form; with elements the output is fixed by `tests/fixtures/elements-hashes.json`, and
 `tests/check_project.lua` (run by ctest when Lua is installed) checks that the Lua files agree with each other.
 
+## Panel editor
+
+The **Panels** tab is an editor: pick a panel (front, back, folded), drag images from the Media Library onto it
+(or double-click them, or use **Add Element**), move elements with the mouse or the arrow keys (Shift: 10 grid
+steps), snap to a grid, select several with a rubber band, and edit the selected element on the right (name, type,
+panel, position, image from the library or a file). Delete removes the selection, ⌘Z / ⇧⌘Z undo and redo every
+change, ⌘ + mouse wheel zooms. Elements with a problem are outlined in red and the problem is shown next to them.
+
 ## Media library
 
 The **Media Library** panel (View > Media Library, ⌘L) is RE Edit's media library: the same folder
@@ -67,6 +75,7 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | `src/Generator.*` | token substitution, sockets, routing and panel images |
 | `src/ProjectWriter.*` | zip and folder output |
 | `src/MainWindow.*` | the window |
+| `src/PanelEditor.*` | drag-and-drop panel editor |
 | `src/MediaLibraryWidget.*` | media library browser, import and picker |
 | `third_party/re-edit/` | re-edit's media library (unchanged) |
 | `resources/plugin/` | templates from re-quickstart 2.0.5 (see `resources/plugin/SOURCE.md`) |

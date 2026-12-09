@@ -15,10 +15,12 @@ class QPlainTextEdit;
 class QPushButton;
 class QTabWidget;
 class QDockWidget;
+class QUndoStack;
 
 namespace recreate {
 
 class MediaLibraryWidget;
+class PanelEditor;
 
 class MainWindow : public QMainWindow
 {
@@ -31,17 +33,17 @@ public:
   // Types a sample device into the form (used for screenshots)
   void fillSample();
 
-protected:
-  bool eventFilter(QObject *watched, QEvent *event) override;
+  // Elements on the panels (setElements does not record an undo step)
+  QList<Element> elements() const { return fElements; }
+  void setElements(const QList<Element> &elements);
 
 private:
-  void updatePanelPixmap();
+  void onElementsChanged(const QList<Element> &elements, const QString &description, int mergeId);
   QLineEdit *addTextField(QFormLayout *form, const QString &label, int maxLength, const QString &desc,
                           QLabel **counter);
   void onLongNameEdited(const QString &text);
   void onManufacturerEdited(const QString &text);
   void refresh();
-  void showPanel(int index);
   void showFile(int row);
   void saveZip();
   void saveFolder();
@@ -63,10 +65,9 @@ private:
   QPushButton *fSaveFolder{};
 
   QTabWidget *fPreviewTabs{};
-  QComboBox *fPanel{};
-  QLabel *fPanelImage{};
-  QScrollArea *fPanelScroll{};
-  QImage fPanelPreview;
+  PanelEditor *fEditor{};
+  QUndoStack *fUndo{};
+  QList<Element> fElements;
   QListWidget *fFileList{};
   QDockWidget *fLibraryDock{};
   MediaLibraryWidget *fLibrary{};

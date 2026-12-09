@@ -271,6 +271,23 @@ private slots:
     QCOMPARE(errors({Element{ElementType::cv_input, QStringLiteral("CV"), Panel::front, 100, 100, QString()}}).size(), 1);
     QCOMPARE(errors({Element{ElementType::knob, QStringLiteral("A"), Panel::front, 100, 100, QStringLiteral("/nope.png")}}).size(), 1);
     QCOMPARE(errors({Element{ElementType::background, QStringLiteral("B"), Panel::front, 0, 0, QString()}}).size(), 1);
+    // a different image with a name already used gets a suffix
+    {
+      QTemporaryDir dir;
+      QImage img(40, 40, QImage::Format_ARGB32);
+      img.fill(Qt::blue);
+      const QString other = dir.filePath(QStringLiteral("Cable_Attachment_Audio_01_1frames.png"));
+      QVERIFY(img.save(other));
+      REInfo info = testInfo(DeviceType::studio_fx, 1);
+      info.elements << Element{ElementType::decal, QStringLiteral("D"), Panel::front, 100, 100, other};
+      Generator gen(info);
+      QMap<QString, QByteArray> files;
+      for(const auto &f: gen.generateFiles())
+        files.insert(f.path, f.content);
+      QVERIFY2(gen.errors().isEmpty(), qPrintable(gen.errors().join(u'\n')));
+      QVERIFY(files.contains(QStringLiteral("GUI2D/Cable_Attachment_Audio_01_2_1frames.png")));
+      QVERIFY(files.value(QStringLiteral("GUI2D/device_2D.lua")).contains("path = \"Cable_Attachment_Audio_01_2_1frames\""));
+    }
     // the stock audio socket image is shared with the template sockets
     QVERIFY(errors({Element{ElementType::audio_input, QStringLiteral("In"), Panel::back, 100, 100, QString()}}).isEmpty());
     // and an element cannot generate files with errors

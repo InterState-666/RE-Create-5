@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QList>
+#include <QMetaType>
 #include <QString>
 #include <QStringList>
 
@@ -69,3 +70,5 @@ ElementType elementTypeForWidget(const QString &widgetType);
 QString nextElementName(ElementType t, const QList<Element> &existing);
 
 } // namespace recreate
+
+Q_DECLARE_METATYPE(recreate::Element)

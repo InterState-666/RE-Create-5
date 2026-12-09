@@ -1,5 +1,7 @@
 #include "Generator.h"
 
+#include <MediaLibrary.h>
+
 #include <QBuffer>
 #include <QDir>
 #include <QDirIterator>
@@ -276,18 +278,21 @@ void Generator::buildElements()
       continue;
     }
 
-    // images are stored in GUI2D by key: two different files cannot share one
-    const QString key = imageKey(path);
-    const QString existing = (fImageSources.contains(key) || keys.contains(key)) ? imagePath(key) : QString();
-    if(!existing.isEmpty() && existing != path)
+    // images are stored in GUI2D by key: a different file with a name already used gets a suffix
+    // (Knob_63frames -> Knob_2_63frames, as in RE Edit), so the frame count stays at the end
+    QString key = imageKey(path);
+    for(int n = 2;; n++)
     {
-      error(QStringLiteral("another image is already named %1.png.").arg(key));
-      continue;
+      const bool used = fImageSources.contains(key) || keys.contains(key);
+      if(!used || imagePath(key) == path)
+        break;
+      key = imageKey(QString::fromStdString(re::edit::media::withSuffix(QFileInfo(path).fileName().toStdString(), n)));
     }
     fImageSources.insert(key, path);
 
     const QString ps = toString(e.panel);
     Property prop;
+    prop.element = true;
     prop.images << key;
 
     if(e.type == ElementType::decal)
@@ -569,14 +574,22 @@ QImage Generator::panelImage(Panel p) const
   return img;
 }
 
-QImage Generator::panelPreview(Panel p) const
+QImage Generator::panelPreview(Panel p, bool withElements) const
 {
   QImage img = panelImage(p);
   QPainter painter(&img);
   for(const auto &prop: fProps)
+  {
+    if(prop.element && !withElements)
+      continue;
     for(const auto &w: prop.widgets)
-      if(w.panel == p)
-        painter.drawImage(w.x, w.y, loadImage(w.image));
+    {
+      if(w.panel != p)
+        continue;
+      const QImage strip = loadImage(w.image);
+      painter.drawImage(QPoint(w.x, w.y), strip, QRect(0, 0, strip.width(), strip.height() / qMax(1, w.frames)));
+    }
+  }
   return img;
 }
 
