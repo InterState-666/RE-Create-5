@@ -1,6 +1,9 @@
 // Form data for a Rack Extension and the rules the re-quickstart 5.0.0 form applies to it.
 #pragma once
 
+#include "Element.h"
+
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -23,6 +26,7 @@ struct REInfo
   QString version = QStringLiteral("1.0.0d1");
   DeviceType type = DeviceType::studio_fx;
   int sizeInU = 1;
+  QList<Element> elements;  // added to the panels (none: same project as the web form)
 };
 
 namespace limits {

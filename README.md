@@ -15,6 +15,25 @@ the golden tests in `tests/`.
 3. Click **Generate Project…** to write the project folder, or **Save as Zip…** for the same zip as the web form.
 4. Build the plugin by following the README inside the generated project (`configure.py`, then `re.sh install`).
 
+## Panel elements
+
+`REInfo::elements` adds knobs, toggle and momentary buttons, sliders, CV and audio sockets, decals and panel
+backgrounds to the front, back and folded panels. Each element writes:
+
+- its property (`documentOwnerProperties`) or socket (`cv_inputs`, `audio_outputs`, ...) in `motherboard_def.lua`,
+  plus a mono routing target for audio sockets
+- its node, offset and image (with the frame count from the file name, e.g. `Knob_01_63frames.png`) in
+  `GUI2D/device_2D.lua`, and its widget (`jbox.analog_knob`, `jbox.sequence_fader`, `jbox.cv_input_socket`, ...)
+  in `GUI2D/hdgui_2D.lua`; decals only go in `device_2D.lua`
+- its image in `GUI2D/` and `gui_2D.cmake` (a stock image from `resources/elements/images` when none is chosen),
+  its entry in `rt_input_setup` and its `ui_name` text
+- a C++ stub in `src/cpp/Device.h` / `Device.cpp`: a property or object ref looked up in `initProperties()` and a
+  branch in `renderBatch()`
+
+A background replaces `Panel_<panel>.png` and must be exactly the panel size. With no elements the project is
+byte-identical to the web form; with elements the output is fixed by `tests/fixtures/elements-hashes.json`, and
+`tests/check_project.lua` (run by ctest when Lua is installed) checks that the Lua files agree with each other.
+
 ## Building
 
 Requirements: CMake 3.21+, Qt 6.4+ (Widgets), a C++17 compiler (Xcode command line tools on macOS).
@@ -33,10 +52,12 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | Path | What |
 | --- | --- |
 | `src/REInfo.*` | form data, auto-fill and validation rules |
+| `src/Element.*` | panel elements (types, default images, names) |
 | `src/Generator.*` | token substitution, sockets, routing and panel images |
 | `src/ProjectWriter.*` | zip and folder output |
 | `src/MainWindow.*` | the window |
 | `resources/plugin/` | templates from re-quickstart 2.0.5 (see `resources/plugin/SOURCE.md`) |
+| `resources/elements/` | default element images and the `Device` C++ template used when elements need stubs |
 | `tests/fixtures/` | hashes of the files the live web form produced |
 | `tools/refgen.py` | Python reference port used to check the templates |
 | `tools/make_icon.py` | draws `resources/icon/RECreate.png` and `.icns` (needs Pillow) |

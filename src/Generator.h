@@ -6,12 +6,10 @@
 #include <QByteArray>
 #include <QImage>
 #include <QList>
+#include <QMap>
 #include <QString>
 
 namespace recreate {
-
-enum class Panel { front, back, folded_front, folded_back };
-QString toString(Panel p);
 
 constexpr const char *kQuickstartVersion = "2.0.5";
 constexpr const char *kSdkVersion = "5.0.0";
@@ -39,6 +37,9 @@ public:
   // Background plus tape, sockets and placeholder, for on-screen preview
   QImage panelPreview(Panel p) const;
 
+  // Problems with the elements (also part of errors() after generateFiles)
+  QStringList elementErrors() const { return fElementErrors; }
+
   // All files of the project, sorted by path. Empty with errors() set when generation fails.
   QList<GeneratedFile> generateFiles();
   QStringList errors() const { return fErrors; }
@@ -54,7 +55,8 @@ private:
     QString image;  // image key (file name without .png)
     int x = 0;
     int y = 0;
-    QString hdgui;
+    QString hdgui;  // empty for decals (device_2D.lua only)
+    int frames = 1;
   };
   struct Property
   {
@@ -67,7 +69,9 @@ private:
   };
 
   void build();
+  void buildElements();
   QImage loadImage(const QString &key) const;
+  QString imagePath(const QString &key) const;
   QList<QPair<QString, QString>> tokens() const;
 
   REInfo fInfo;
@@ -75,6 +79,12 @@ private:
   QList<Property> fProps;
   QStringList fRouting;
   QStringList fErrors;
+
+  // elements
+  QStringList fElementErrors;
+  QMap<QString, QString> fImageSources;  // image key -> file of the images added by elements
+  QMap<Panel, QString> fBackgrounds;     // panel -> file replacing the generated background
+  QStringList fDeviceMembers, fDeviceInit, fDeviceRender;  // C++ stubs (Device.h / Device.cpp)
 };
 
 } // namespace recreate

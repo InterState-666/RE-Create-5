@@ -1,0 +1,96 @@
+-- Loads the Lua files of a generated Rack Extension with a stand-in for the jbox API and checks that they
+-- agree with each other: every hdgui_2D widget has a node in device_2D, every widget value / socket exists in
+-- motherboard_def, every rt_input_setup path exists, every ui_text has a text, every image has a file.
+-- Usage: lua check_project.lua <project folder>
+
+local root = assert(arg[1], "usage: lua check_project.lua <project folder>")
+local errors = {}
+local function fail(msg) errors[#errors + 1] = msg end
+
+local function load_env(file, env)
+  setmetatable(env, { __index = _G })
+  local chunk, err = loadfile(root .. "/" .. file, "t", env)
+  if not chunk then error(err) end
+  chunk()
+  return env
+end
+
+-- jbox stand-in: constructors return their argument tagged with a type
+local ui_texts = {}
+local function ctor(kind) return function(t) t = t or {}; t.__type = kind; return t end end
+local jbox = setmetatable({
+  ui_text = function(s) ui_texts[#ui_texts + 1] = s; return { __type = "ui_text", text = s } end,
+  UI_TEXT_ON = "on", UI_TEXT_OFF = "off",
+}, { __index = function(_, k) return ctor(k) end })
+
+-- motherboard_def.lua
+local routing = {}
+for _, k in ipairs({ "add_stereo_audio_routing_pair", "add_stereo_effect_routing_hint", "add_stereo_audio_routing_target",
+                     "add_stereo_instrument_routing_hint", "set_effect_auto_bypass_routing", "add_mono_audio_routing_target" }) do
+  jbox[k] = function(t) routing[#routing + 1] = t end
+end
+-- document_owner properties are in a local table: find them through jbox.property_set
+local props = {}
+jbox.property_set = function(t)
+  for _, owner in pairs(t) do
+    for name, p in pairs(owner.properties or {}) do props[name] = p end
+  end
+  return t
+end
+local mb = load_env("motherboard_def.lua", { jbox = jbox })
+
+local paths = {}
+for name in pairs(props) do paths["/custom_properties/" .. name] = true end
+for _, kind in ipairs({ "audio_inputs", "audio_outputs", "cv_inputs", "cv_outputs" }) do
+  for name in pairs(mb[kind] or {}) do
+    paths["/" .. kind .. "/" .. name] = true
+    paths["/" .. kind .. "/" .. name .. "/connected"] = true
+  end
+end
+for _, r in ipairs(routing) do
+  for _, k in ipairs({ "left", "right", "path", "left_input", "right_input", "left_output", "right_output" }) do
+    if r[k] and not paths[r[k]] then fail("routing: unknown " .. r[k]) end
+  end
+end
+
+-- realtime_controller.lua
+local rtc = load_env("realtime_controller.lua", { jbox = jbox })
+for _, p in ipairs(rtc.rt_input_setup.notify) do
+  if not paths[p] then fail("rt_input_setup: unknown " .. p) end
+end
+
+-- texts.lua
+local texts = load_env("Resources/English/texts.lua", {}).texts
+for _, s in ipairs(ui_texts) do
+  if not texts[s] then fail("texts: missing " .. s) end
+end
+
+-- device_2D.lua / hdgui_2D.lua
+local d2d = load_env("GUI2D/device_2D.lua", {})
+local hd = load_env("GUI2D/hdgui_2D.lua", { jbox = jbox })
+local function file_exists(f) local h = io.open(f, "rb"); if h then h:close() return true end return false end
+
+for _, panel in ipairs({ "front", "back", "folded_front", "folded_back" }) do
+  local nodes = d2d[panel]
+  if nodes then
+    for node, def in pairs(nodes) do
+      for _, img in ipairs(def) do
+        if img.path and not file_exists(root .. "/GUI2D/" .. img.path .. ".png") then
+          fail("device_2D " .. panel .. "." .. node .. ": no image " .. img.path)
+        end
+      end
+    end
+    for _, w in ipairs(hd[panel .. "_widgets"] or {}) do
+      local node = w.graphics and w.graphics.node
+      if not nodes[node] then fail("hdgui_2D " .. panel .. ": no node " .. tostring(node)) end
+      if w.value and not paths[w.value] then fail("hdgui_2D " .. panel .. ": unknown value " .. w.value) end
+      if w.socket and not paths[w.socket] then fail("hdgui_2D " .. panel .. ": unknown socket " .. w.socket) end
+    end
+  end
+end
+
+if #errors > 0 then
+  for _, e in ipairs(errors) do io.stderr:write(e, "\n") end
+  os.exit(1)
+end
+print("ok")

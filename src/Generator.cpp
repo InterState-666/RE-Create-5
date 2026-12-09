@@ -5,8 +5,11 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFont>
+#include <QFileInfo>
 #include <QFontMetrics>
+#include <QImageReader>
 #include <QPainter>
+#include <QRegularExpression>
 #include <algorithm>
 
 namespace recreate {
@@ -27,18 +30,6 @@ const QString kPlaceholder = QStringLiteral("Placeholder");
 const QString kSocket = QStringLiteral("Cable_Attachment_Audio_01_1frames");
 const QString kPairSpacing = QStringLiteral("            "); // 12 trailing spaces, as in the original
 } // namespace
-
-QString toString(Panel p)
-{
-  switch(p)
-  {
-    case Panel::front: return QStringLiteral("front");
-    case Panel::back: return QStringLiteral("back");
-    case Panel::folded_front: return QStringLiteral("folded_front");
-    case Panel::folded_back: return QStringLiteral("folded_back");
-  }
-  return {};
-}
 
 Generator::Generator(REInfo info, QString templateRoot) : fInfo(std::move(info)), fRoot(std::move(templateRoot))
 {
@@ -74,9 +65,14 @@ int Generator::railSize(Panel p) const
 
 QString Generator::rootName() const { return fInfo.productId + QStringLiteral("-plugin"); }
 
+QString Generator::imagePath(const QString &key) const
+{
+  return fImageSources.value(key, fRoot + QStringLiteral("/images/BuiltIn/") + key + QStringLiteral(".png"));
+}
+
 QImage Generator::loadImage(const QString &key) const
 {
-  return QImage(fRoot + QStringLiteral("/images/BuiltIn/") + key + QStringLiteral(".png"));
+  return QImage(imagePath(key));
 }
 
 void Generator::build()
@@ -186,6 +182,247 @@ void Generator::build()
     case DeviceType::note_player:
       break;
   }
+
+  buildElements();
+}
+
+void Generator::buildElements()
+{
+  if(fInfo.elements.isEmpty())
+    return;
+
+  static const QRegularExpression kName(QStringLiteral("^[A-Za-z][A-Za-z0-9_]{0,63}$"));
+
+  // names and image keys already used by the project
+  QStringList nodes, keys;
+  for(auto p: availablePanels())
+  {
+    nodes << QStringLiteral("Panel_%1_bg").arg(toString(p));
+    keys << QStringLiteral("Panel_") + toString(p);
+  }
+  nodes << QStringLiteral("CableOrigin") << QStringLiteral("instance");
+  for(const auto &prop: fProps)
+  {
+    for(const auto &w: prop.widgets)
+      nodes << w.node;
+    keys << prop.images;
+  }
+
+  bool hasProperties = false;
+  QList<Element> sockets;  // sockets with a C++ stub
+  for(const auto &e: fInfo.elements)
+  {
+    const QString label = e.name.isEmpty() ? displayName(e.type) : e.name;
+    auto error = [&](const QString &msg) { fElementErrors << QStringLiteral("%1: %2").arg(label, msg); };
+
+    if(!kName.match(e.name).hasMatch())
+    {
+      error(QStringLiteral("names must start with a letter and use only letters, digits and underscores."));
+      continue;
+    }
+    if(nodes.contains(e.name))
+    {
+      error(QStringLiteral("this name is already used."));
+      continue;
+    }
+    nodes << e.name;
+    if(!availablePanels().contains(e.panel))
+    {
+      error(QStringLiteral("this device has no %1 panel.").arg(toString(e.panel)));
+      continue;
+    }
+    if(isSocket(e.type) && e.panel != Panel::back)
+    {
+      error(QStringLiteral("sockets go on the back panel."));
+      continue;
+    }
+
+    const QString path = e.imagePath();
+    if(path.isEmpty())
+    {
+      error(QStringLiteral("choose an image."));
+      continue;
+    }
+    QImageReader reader(path);
+    const QSize size = reader.size();
+    if(!size.isValid())
+    {
+      error(QStringLiteral("cannot read the image %1.").arg(path));
+      continue;
+    }
+
+    if(e.type == ElementType::background)
+    {
+      if(size != QSize(width(), height(e.panel)))
+        error(QStringLiteral("the background must be %1 x %2 pixels (the image is %3 x %4).")
+                .arg(width()).arg(height(e.panel)).arg(size.width()).arg(size.height()));
+      else if(fBackgrounds.contains(e.panel))
+        error(QStringLiteral("the %1 panel already has a background.").arg(toString(e.panel)));
+      else
+        fBackgrounds.insert(e.panel, path);
+      continue;
+    }
+
+    const int frames = numFramesFromFileName(path);
+    if(size.height() % frames != 0)
+    {
+      error(QStringLiteral("the image is %1 pixels high, which does not divide into %2 frames.").arg(size.height()).arg(frames));
+      continue;
+    }
+    const int frameHeight = size.height() / frames;
+    if(e.x < 0 || e.y < 0 || e.x + size.width() > width() || e.y + frameHeight > height(e.panel))
+    {
+      error(QStringLiteral("does not fit on the %1 panel at %2, %3.").arg(toString(e.panel)).arg(e.x).arg(e.y));
+      continue;
+    }
+
+    // images are stored in GUI2D by key: two different files cannot share one
+    const QString key = imageKey(path);
+    const QString existing = (fImageSources.contains(key) || keys.contains(key)) ? imagePath(key) : QString();
+    if(!existing.isEmpty() && existing != path)
+    {
+      error(QStringLiteral("another image is already named %1.png.").arg(key));
+      continue;
+    }
+    fImageSources.insert(key, path);
+
+    const QString ps = toString(e.panel);
+    Property prop;
+    prop.images << key;
+
+    if(e.type == ElementType::decal)
+    {
+      prop.widgets << Widget{e.panel, e.name, key, e.x, e.y, QString(), frames};
+      fProps << prop;
+      continue;
+    }
+
+    QString widget, binding, mbPath;
+    const QString uiName = QStringLiteral("ui_name = jbox.ui_text(\"%1 ui_name\")").arg(e.name);
+    switch(e.type)
+    {
+      case ElementType::knob:
+      case ElementType::slider:
+        prop.motherboard = QStringLiteral("-- %1 (%2)\ndocumentOwnerProperties[\"%1\"] = jbox.number {\n  default = 0.5,\n"
+                                          "  %3,\n  ui_type = jbox.ui_percent({ decimals = 0 })\n}")
+                             .arg(e.name, toString(e.type), uiName);
+        widget = e.type == ElementType::knob ? QStringLiteral("analog_knob") : QStringLiteral("sequence_fader");
+        break;
+      case ElementType::toggle_button:
+      case ElementType::momentary_button:
+        prop.motherboard = QStringLiteral("-- %1 (%2)\ndocumentOwnerProperties[\"%1\"] = jbox.boolean {\n  default = false,\n%4"
+                                          "  %3,\n  ui_type = jbox.ui_selector({ jbox.UI_TEXT_OFF, jbox.UI_TEXT_ON })\n}")
+                             .arg(e.name, toString(e.type), uiName,
+                                  e.type == ElementType::momentary_button ? QStringLiteral("  persistence = \"none\",\n") : QString());
+        widget = toString(e.type);
+        break;
+      case ElementType::cv_input:
+      case ElementType::cv_output:
+      case ElementType::audio_input:
+      case ElementType::audio_output:
+      {
+        const QString t = toString(e.type);
+        mbPath = QStringLiteral("/%1s/%2").arg(t, e.name);
+        prop.motherboard = QStringLiteral("-- %1 (%2)\n%2s[\"%1\"] = jbox.%2 {\n  %3\n}").arg(e.name, t, uiName);
+        widget = t + QStringLiteral("_socket");
+        binding = QStringLiteral("socket = \"%1\"").arg(mbPath);
+        break;
+      }
+      default:
+        break;
+    }
+    if(hasProperty(e.type))
+    {
+      mbPath = QStringLiteral("/custom_properties/") + e.name;
+      binding = QStringLiteral("value = \"%1\"").arg(mbPath);
+      prop.rtInputs << mbPath;
+    }
+    else
+      prop.rtInputs << mbPath + QStringLiteral("/connected");
+
+    prop.widgets << Widget{e.panel, e.name, key, e.x, e.y,
+                           QStringLiteral("--- %1 | %2\n%3_widgets[#%3_widgets + 1] = jbox.%2 {\n"
+                                          "  graphics = {\n    node = \"%1\",\n  },\n  %4\n}")
+                             .arg(e.name, widget, ps, binding),
+                           frames};
+    prop.texts << qMakePair(e.name + QStringLiteral(" ui_name"), e.name);
+    fProps << prop;
+
+    if(e.type == ElementType::audio_input || e.type == ElementType::audio_output)
+      fRouting << QStringLiteral("jbox.add_mono_audio_routing_target {\n  signal_type = \"normal\",\n  path = \"%1\",\n"
+                                 "  auto_route_enable = false\n}").arg(mbPath);
+
+    // C++ stubs
+    const QString member = QStringLiteral("f") + e.name;
+    if(hasProperty(e.type))
+    {
+      hasProperties = true;
+      const bool boolean = e.type == ElementType::toggle_button || e.type == ElementType::momentary_button;
+      fDeviceMembers << QStringLiteral("  TJBox_PropertyRef %1{}; // %2 (%3)").arg(member, mbPath, toString(e.type));
+      fDeviceInit << QStringLiteral("  %1 = JBox_MakePropertyRef(customProperties, \"%2\");").arg(member, e.name);
+      fDeviceRender << QStringLiteral("    if(JBox_IsReferencingSameProperty(diff.fPropertyRef, %1))\n    {\n"
+                                      "      auto value = %2(diff.fCurrentValue);\n"
+                                      "      DLOG_F(INFO, \"%3 = %4\", %5);\n"
+                                      "      // TODO: use %3\n    }")
+                         .arg(member, boolean ? QStringLiteral("JBox_GetBoolean") : QStringLiteral("JBox_GetNumber"), e.name,
+                              boolean ? QStringLiteral("%s") : QStringLiteral("%f"),
+                              boolean ? QStringLiteral("value ? \"on\" : \"off\"") : QStringLiteral("value"));
+    }
+    else
+    {
+      fDeviceMembers << QStringLiteral("  TJBox_ObjectRef %1{}; // %2 (%3)").arg(member, mbPath, toString(e.type));
+      fDeviceInit << QStringLiteral("  %1 = JBox_GetMotherboardObjectRef(\"%2\");").arg(member, mbPath);
+      sockets << e;
+    }
+  }
+
+  if(fDeviceMembers.isEmpty())
+    return;
+
+  if(hasProperties)
+    fDeviceInit.prepend(QStringLiteral("  auto customProperties = JBox_GetMotherboardObjectRef(\"/custom_properties\");"));
+
+  // renderBatch: property changes, then sockets
+  QStringList render;
+  if(hasProperties)
+  {
+    render << QStringLiteral("  // property changes (the properties are listed in rt_input_setup in realtime_controller.lua)\n"
+                             "  for(TJBox_UInt32 i = 0; i < iDiffCount; i++)\n  {\n    auto const &diff = iPropertyDiffs[i];\n\n") +
+                fDeviceRender.join(QStringLiteral("\n\n")) + QStringLiteral("\n  }");
+  }
+  for(const auto &e: sockets)
+  {
+    const QString m = QStringLiteral("f") + e.name;
+    QString code;
+    switch(e.type)
+    {
+      case ElementType::cv_input:
+        code = QStringLiteral("  // %1: CV input\n  if(JBox_GetBoolean(JBox_LoadMOMProperty(JBox_MakePropertyRef(%2, \"connected\"))))\n  {\n"
+                              "    auto value = JBox_GetNumber(JBox_LoadMOMProperty(JBox_MakePropertyRef(%2, \"value\")));\n"
+                              "    (void) value; // TODO: use value\n  }");
+        break;
+      case ElementType::cv_output:
+        code = QStringLiteral("  // %1: CV output\n  if(JBox_GetBoolean(JBox_LoadMOMProperty(JBox_MakePropertyRef(%2, \"connected\"))))\n  {\n"
+                              "    TJBox_Float64 value = 0.0; // TODO: compute value\n"
+                              "    JBox_StoreMOMProperty(JBox_MakePropertyRef(%2, \"value\"), JBox_MakeNumber(value));\n  }");
+        break;
+      case ElementType::audio_input:
+        code = QStringLiteral("  // %1: audio input\n  if(JBox_GetBoolean(JBox_LoadMOMProperty(JBox_MakePropertyRef(%2, \"connected\"))))\n  {\n"
+                              "    TJBox_AudioSample samples[64];\n"
+                              "    JBox_GetDSPBufferData(JBox_LoadMOMProperty(JBox_MakePropertyRef(%2, \"buffer\")), 0, 64, samples);\n"
+                              "    // TODO: process samples\n  }");
+        break;
+      case ElementType::audio_output:
+        code = QStringLiteral("  // %1: audio output\n  if(JBox_GetBoolean(JBox_LoadMOMProperty(JBox_MakePropertyRef(%2, \"connected\"))))\n  {\n"
+                              "    TJBox_AudioSample samples[64] = {}; // TODO: fill samples\n"
+                              "    JBox_SetDSPBufferData(JBox_LoadMOMProperty(JBox_MakePropertyRef(%2, \"buffer\")), 0, 64, samples);\n  }");
+        break;
+      default:
+        break;
+    }
+    render << code.arg(e.name, m);
+  }
+  fDeviceRender = QStringList{render.join(QStringLiteral("\n\n"))};
 }
 
 QList<QPair<QString, QString>> Generator::tokens() const
@@ -271,8 +508,10 @@ QList<QPair<QString, QString>> Generator::tokens() const
         if(w.panel != panel)
           continue;
         const QString offset = (w.x != 0 || w.y != 0) ? QStringLiteral("offset = { %1, %2 }, ").arg(w.x).arg(w.y) : QString();
-        pd << QStringLiteral("%1[\"%2\"] = { %3{ path = \"%4\" } }").arg(ps, w.node, offset, w.image);
-        ph << w.hdgui;
+        const QString frames = w.frames > 1 ? QStringLiteral(", frames = %1").arg(w.frames) : QString();
+        pd << QStringLiteral("%1[\"%2\"] = { %3{ path = \"%4\"%5 } }").arg(ps, w.node, offset, w.image, frames);
+        if(!w.hdgui.isEmpty())
+          ph << w.hdgui;
       }
       const QString sep = p.pair ? kPairSpacing + u'\n' : QStringLiteral("\n");
       if(!pd.isEmpty())
@@ -284,6 +523,11 @@ QList<QPair<QString, QString>> Generator::tokens() const
     set(QStringLiteral("device2D-%1").arg(ps), d2d.join(u'\n'));
     set(QStringLiteral("hdgui2D-%1_widgets").arg(ps), hd.join(QStringLiteral("\n\n")));
   }
+
+  // C++ stubs (only used by the Device.h / Device.cpp written when elements need them)
+  set(QStringLiteral("device-members"), fDeviceMembers.join(u'\n'));
+  set(QStringLiteral("device-init"), fDeviceInit.join(u'\n'));
+  set(QStringLiteral("device-render"), fDeviceRender.join(u'\n'));
 
   set(QStringLiteral("test_class_name"), QStringLiteral("Device"));
   set(QStringLiteral("test_includes"), QStringLiteral("#include <Device.h>"));
@@ -304,6 +548,8 @@ QList<QPair<QString, QString>> Generator::tokens() const
 
 QImage Generator::panelImage(Panel p) const
 {
+  if(fBackgrounds.contains(p))
+    return QImage(fBackgrounds.value(p));
   QImage img(width(), height(p), QImage::Format_ARGB32);
   img.fill(Qt::transparent);
   QPainter painter(&img);
@@ -336,7 +582,7 @@ QImage Generator::panelPreview(Panel p) const
 
 QList<GeneratedFile> Generator::generateFiles()
 {
-  fErrors = validate(fInfo);
+  fErrors = validate(fInfo) + fElementErrors;
   if(!fErrors.isEmpty())
     return {};
 
@@ -358,7 +604,10 @@ QList<GeneratedFile> Generator::generateFiles()
       if(seen.contains(rel))
         continue;
       seen << rel;
-      QFile f(full);
+      // elements backed by a property or a socket get a Device with C++ stubs for them
+      const bool stub = !fDeviceMembers.isEmpty() &&
+                        (rel == QStringLiteral("src/cpp/Device.h") || rel == QStringLiteral("src/cpp/Device.cpp"));
+      QFile f(stub ? QStringLiteral(":/elements/") + rel : full);
       if(!f.open(QIODevice::ReadOnly))
       {
         fErrors << QStringLiteral("Cannot read template %1").arg(full);
@@ -373,6 +622,18 @@ QList<GeneratedFile> Generator::generateFiles()
 
   for(auto p: availablePanels())
   {
+    if(fBackgrounds.contains(p))
+    {
+      // copied as is
+      QFile f(fBackgrounds.value(p));
+      if(!f.open(QIODevice::ReadOnly))
+      {
+        fErrors << QStringLiteral("Cannot read image %1").arg(fBackgrounds.value(p));
+        return {};
+      }
+      files << GeneratedFile{QStringLiteral("GUI2D/Panel_%1.png").arg(toString(p)), f.readAll()};
+      continue;
+    }
     QByteArray png;
     QBuffer buf(&png);
     buf.open(QIODevice::WriteOnly);
@@ -387,7 +648,7 @@ QList<GeneratedFile> Generator::generateFiles()
         images << k;
   for(const auto &k: images)
   {
-    QFile f(fRoot + QStringLiteral("/images/BuiltIn/") + k + QStringLiteral(".png"));
+    QFile f(imagePath(k));
     if(!f.open(QIODevice::ReadOnly))
     {
       fErrors << QStringLiteral("Cannot read image %1").arg(k);

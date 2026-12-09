@@ -20,6 +20,7 @@ set_target_properties(miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Everything except the UI, so tests can link it
 add_library(recreate_core STATIC
+  src/Element.h src/Element.cpp
   src/REInfo.h src/REInfo.cpp
   src/Generator.h src/Generator.cpp
   src/ProjectWriter.h src/ProjectWriter.cpp
@@ -55,3 +56,12 @@ target_link_libraries(test_generator PRIVATE recreate_core miniz Qt6::Test)
 target_compile_definitions(test_generator PRIVATE RECREATE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME test_generator COMMAND test_generator)
 set_tests_properties(test_generator PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# With Lua installed: load the Lua files of a project with elements and check that they agree with each other
+find_program(RECREATE_LUA NAMES lua lua5.4 lua5.3)
+if(RECREATE_LUA)
+  add_test(NAME check_elements_lua
+    COMMAND sh -c "rm -rf elements-out && mkdir elements-out && RECREATE_DUMP_DIR=elements-out \"$<TARGET_FILE:test_generator>\" elementsGolden >/dev/null && \"${RECREATE_LUA}\" \"${CMAKE_CURRENT_SOURCE_DIR}/tests/check_project.lua\" elements-out/com.acmeaudio.TestDev-plugin"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(check_elements_lua PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

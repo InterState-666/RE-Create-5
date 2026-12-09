@@ -32,6 +32,31 @@ class TestGenerator : public QObject
     return info;
   }
 
+  // one of each element type, on a 2U studio effect
+  static REInfo elementsInfo()
+  {
+    REInfo info = testInfo(DeviceType::studio_fx, 2);
+    auto add = [&info](ElementType t, const QString &name, Panel p, int x, int y) {
+      info.elements << Element{t, name, p, x, y, QString()};
+    };
+    add(ElementType::knob, QStringLiteral("Gain"), Panel::front, 400, 200);
+    add(ElementType::toggle_button, QStringLiteral("Bypass"), Panel::front, 700, 200);
+    add(ElementType::momentary_button, QStringLiteral("Reset"), Panel::front, 1000, 200);
+    add(ElementType::slider, QStringLiteral("Mix"), Panel::front, 1300, 300);
+    add(ElementType::toggle_button, QStringLiteral("FoldedBypass"), Panel::folded_front, 700, 20);
+    add(ElementType::decal, QStringLiteral("Logo"), Panel::front, 2500, 300);
+    add(ElementType::cv_input, QStringLiteral("GainCV"), Panel::back, 400, 300);
+    add(ElementType::cv_output, QStringLiteral("EnvOut"), Panel::back, 600, 300);
+    add(ElementType::audio_input, QStringLiteral("Sidechain"), Panel::back, 800, 300);
+    add(ElementType::audio_output, QStringLiteral("DryOut"), Panel::back, 1000, 300);
+    return info;
+  }
+
+  static QString sha(const QByteArray &b)
+  {
+    return QString::fromLatin1(QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex().left(16));
+  }
+
 private slots:
   void initTestCase() { Q_INIT_RESOURCE(templates); }
 
@@ -121,6 +146,150 @@ private slots:
                  qPrintable(QStringLiteral("%1: got %2 %3, expected %4").arg(file.path, hash).arg(file.content.size()).arg(spec.join(u' '))));
       }
     }
+  }
+
+  // No elements: same project as the web form (also covered by golden), and the C++ is untouched
+  void elementsNone()
+  {
+    Generator gen(testInfo(DeviceType::instrument, 1));
+    QVERIFY(gen.elementErrors().isEmpty());
+    for(const auto &f: gen.generateFiles())
+      QVERIFY(!f.content.contains("initProperties"));
+  }
+
+  // Elements: every text file is byte-identical to the captured hashes, and generating twice gives the same bytes
+  void elementsGolden()
+  {
+    Generator gen(elementsInfo());
+    const auto files = gen.generateFiles();
+    QVERIFY2(gen.errors().isEmpty(), qPrintable(gen.errors().join(u'\n')));
+    QCOMPARE(Generator(elementsInfo()).generateFiles().size(), files.size());
+    {
+      Generator again(elementsInfo());
+      const auto files2 = again.generateFiles();
+      for(int i = 0; i < files.size(); i++)
+      {
+        QCOMPARE(files2[i].path, files[i].path);
+        if(!files[i].path.contains(QStringLiteral("/Panel_")))
+          QCOMPARE(files2[i].content, files[i].content);
+      }
+    }
+
+    QJsonObject actual;
+    for(const auto &f: files)
+      if(!f.path.contains(QStringLiteral("/Panel_")))  // panels are drawn with the system font
+        actual.insert(f.path, QStringLiteral("%1 %2").arg(sha(f.content)).arg(f.content.size()));
+
+    const QByteArray dump = qgetenv("RECREATE_DUMP_DIR");
+    if(!dump.isEmpty())
+    {
+      QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
+      QFile out(QString::fromLocal8Bit(dump) + QStringLiteral("/elements-hashes.json"));
+      QVERIFY(out.open(QIODevice::WriteOnly));
+      out.write(QJsonDocument(actual).toJson());
+    }
+
+    QFile f(QStringLiteral(RECREATE_FIXTURES_DIR "/elements-hashes.json"));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const auto expected = QJsonDocument::fromJson(f.readAll()).object();
+    QCOMPARE(QStringList(actual.keys()), QStringList(expected.keys()));
+    for(const auto &k: expected.keys())
+      QVERIFY2(actual.value(k) == expected.value(k),
+               qPrintable(QStringLiteral("%1: got %2, expected %3").arg(k, actual.value(k).toString(), expected.value(k).toString())));
+  }
+
+  void elementsContent()
+  {
+    Generator gen(elementsInfo());
+    QMap<QString, QByteArray> files;
+    for(const auto &f: gen.generateFiles())
+      files.insert(f.path, f.content);
+    QVERIFY(files.contains(QStringLiteral("GUI2D/Knob_01_63frames.png")));
+    QVERIFY(files.contains(QStringLiteral("GUI2D/Fader_01_60frames.png")));
+    QVERIFY(files.contains(QStringLiteral("GUI2D/Cable_Attachment_CV_01_1frames.png")));
+    QVERIFY(files.value(QStringLiteral("GUI2D/device_2D.lua")).contains(
+      "front[\"Gain\"] = { offset = { 400, 200 }, { path = \"Knob_01_63frames\", frames = 63 } }"));
+    QVERIFY(files.value(QStringLiteral("GUI2D/hdgui_2D.lua")).contains("value = \"/custom_properties/Gain\""));
+    QVERIFY(files.value(QStringLiteral("GUI2D/hdgui_2D.lua")).contains("socket = \"/cv_inputs/GainCV\""));
+    QVERIFY(!files.value(QStringLiteral("GUI2D/hdgui_2D.lua")).contains("\"Logo\""));  // decals are device_2D only
+    QVERIFY(files.value(QStringLiteral("motherboard_def.lua")).contains("documentOwnerProperties[\"Gain\"] = jbox.number"));
+    QVERIFY(files.value(QStringLiteral("motherboard_def.lua")).contains("audio_inputs[\"Sidechain\"] = jbox.audio_input"));
+    QVERIFY(files.value(QStringLiteral("realtime_controller.lua")).contains("\"/custom_properties/Gain\""));
+    QVERIFY(files.value(QStringLiteral("Resources/English/texts.lua")).contains("[\"Gain ui_name\"] = \"Gain\""));
+    QVERIFY(files.value(QStringLiteral("src/cpp/Device.h")).contains("TJBox_PropertyRef fGain{};"));
+    QVERIFY(files.value(QStringLiteral("src/cpp/Device.cpp")).contains("JBox_IsReferencingSameProperty(diff.fPropertyRef, fGain)"));
+    QVERIFY(files.value(QStringLiteral("CMakeLists.txt")).size() > 0);
+    QVERIFY(files.value(QStringLiteral("GUI2D/gui_2D.cmake")).contains("Knob_01_63frames.png"));
+  }
+
+  void elementsBackground()
+  {
+    QTemporaryDir dir;
+    QImage bg(3770, 345, QImage::Format_ARGB32);
+    bg.fill(Qt::red);
+    const QString path = dir.filePath(QStringLiteral("MyFront.png"));
+    QVERIFY(bg.save(path));
+    REInfo info = testInfo(DeviceType::helper, 1);
+    info.elements << Element{ElementType::background, QStringLiteral("Front"), Panel::front, 0, 0, path};
+    Generator gen(info);
+    const auto files = gen.generateFiles();
+    QVERIFY2(gen.errors().isEmpty(), qPrintable(gen.errors().join(u'\n')));
+    QFile src(path);
+    QVERIFY(src.open(QIODevice::ReadOnly));
+    const QByteArray bytes = src.readAll();
+    bool found = false;
+    for(const auto &f: files)
+      if(f.path == QStringLiteral("GUI2D/Panel_front.png"))
+      {
+        found = true;
+        QCOMPARE(f.content, bytes);  // copied as is
+      }
+    QVERIFY(found);
+    QCOMPARE(gen.panelImage(Panel::front).pixelColor(10, 10), QColor(Qt::red));
+
+    // wrong size
+    info.sizeInU = 2;
+    QCOMPARE(Generator(info).elementErrors().size(), 1);
+  }
+
+  void elementsValidation()
+  {
+    auto errors = [](QList<Element> elements, DeviceType type = DeviceType::studio_fx) {
+      REInfo info = testInfo(type, 1);
+      info.elements = elements;
+      return Generator(info).elementErrors();
+    };
+    const auto knob = [](const QString &name, Panel p = Panel::front, int x = 100, int y = 100) {
+      return Element{ElementType::knob, name, p, x, y, QString()};
+    };
+    QVERIFY(errors({knob(QStringLiteral("A"))}).isEmpty());
+    QCOMPARE(errors({knob(QStringLiteral("1A"))}).size(), 1);                       // bad name
+    QCOMPARE(errors({knob(QStringLiteral("A")), knob(QStringLiteral("A"))}).size(), 1); // duplicate
+    QCOMPARE(errors({knob(QStringLiteral("MainInLeft"))}).size(), 1);               // used by the template
+    QCOMPARE(errors({knob(QStringLiteral("A"), Panel::front, 3700, 100)}).size(), 1);  // does not fit
+    QCOMPARE(errors({knob(QStringLiteral("A"), Panel::folded_front)}, DeviceType::note_player).size(), 1);
+    QCOMPARE(errors({Element{ElementType::cv_input, QStringLiteral("CV"), Panel::front, 100, 100, QString()}}).size(), 1);
+    QCOMPARE(errors({Element{ElementType::knob, QStringLiteral("A"), Panel::front, 100, 100, QStringLiteral("/nope.png")}}).size(), 1);
+    QCOMPARE(errors({Element{ElementType::background, QStringLiteral("B"), Panel::front, 0, 0, QString()}}).size(), 1);
+    // the stock audio socket image is shared with the template sockets
+    QVERIFY(errors({Element{ElementType::audio_input, QStringLiteral("In"), Panel::back, 100, 100, QString()}}).isEmpty());
+    // and an element cannot generate files with errors
+    REInfo info = testInfo(DeviceType::studio_fx, 1);
+    info.elements << knob(QStringLiteral("1A"));
+    Generator gen(info);
+    QVERIFY(gen.generateFiles().isEmpty());
+    QVERIFY(!gen.errors().isEmpty());
+  }
+
+  void elementNames()
+  {
+    QCOMPARE(numFramesFromFileName(QStringLiteral("Knob_01_63frames.png")), 63);
+    QCOMPARE(numFramesFromFileName(QStringLiteral("/a/b/Lamp_2_frames.png")), 2);
+    QCOMPARE(numFramesFromFileName(QStringLiteral("Logo.png")), 1);
+    QCOMPARE(imageKey(QStringLiteral("/a/Knob_01_63frames.png")), QStringLiteral("Knob_01_63frames"));
+    QList<Element> l{Element{ElementType::knob, QStringLiteral("Knob1"), Panel::front, 0, 0, QString()}};
+    QCOMPARE(nextElementName(ElementType::knob, l), QStringLiteral("Knob2"));
+    QCOMPARE(nextElementName(ElementType::cv_input, l), QStringLiteral("CVIn1"));
   }
 
   void zipLayout()
