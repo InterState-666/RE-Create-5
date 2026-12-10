@@ -303,6 +303,25 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   deviceAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
   viewMenu->addAction(deviceAction);
   viewMenu->addAction(fElementDock->toggleViewAction());
+  viewMenu->addSeparator();
+  viewMenu->addAction(QStringLiteral("Zoom In"), QKeySequence::ZoomIn, fEditor, &PanelEditor::zoomIn);
+  viewMenu->addAction(QStringLiteral("Zoom Out"), QKeySequence::ZoomOut, fEditor, &PanelEditor::zoomOut);
+  viewMenu->addAction(QStringLiteral("Actual Size (100%)"), QKeySequence(QStringLiteral("Ctrl+1")), fEditor, [this] { fEditor->setZoom(1.0); });
+  viewMenu->addAction(QStringLiteral("Fit Panel in Window"), QKeySequence(QStringLiteral("Ctrl+0")), fEditor, &PanelEditor::fit);
+  viewMenu->addSeparator();
+  viewMenu->addAction(QStringLiteral("Preview Panels…"), QKeySequence(QStringLiteral("Ctrl+Shift+P")), fEditor, [this] {
+    fPreviewTabs->setCurrentWidget(fEditor);
+    fEditor->showPreview();
+  });
+
+  // adding an element without an image (it gets a placeholder; choose its image in the Element panel)
+  auto elementMenu = menuBar()->addMenu(QStringLiteral("Element"));
+  auto addMenu = elementMenu->addMenu(QStringLiteral("Add"));
+  for(auto t: allElementTypes())
+    addMenu->addAction(displayName(t), fEditor, [this, t] {
+      fPreviewTabs->setCurrentWidget(fEditor);
+      fEditor->addElementInView(t);
+    });
 
   connect(fLongName, &QLineEdit::textEdited, this, &MainWindow::onLongNameEdited);
   connect(fManufacturer, &QLineEdit::textEdited, this, &MainWindow::onManufacturerEdited);

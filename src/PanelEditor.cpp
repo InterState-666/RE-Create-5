@@ -3,6 +3,9 @@
 #include "MediaLibraryWidget.h"
 
 #include <QCheckBox>
+#include <QDialog>
+#include <QMessageBox>
+#include <QPainter>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QAbstractSpinBox>
@@ -32,6 +35,7 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QToolButton>
+#include <QTimer>
 #include <QGraphicsLineItem>
 #include <algorithm>
 #include <cmath>
@@ -40,6 +44,24 @@
 namespace recreate {
 
 namespace {
+
+constexpr int kZoomPresets = 10;
+
+// restarts a timer when the watched window is resized
+class ResizeWatcher : public QObject
+{
+public:
+  ResizeWatcher(QObject *parent, QTimer *timer) : QObject(parent), fTimer(timer) {}
+  bool eventFilter(QObject *, QEvent *e) override
+  {
+    if(e->type() == QEvent::Resize)
+      fTimer->start();
+    return false;
+  }
+
+private:
+  QTimer *fTimer;
+};
 
 QString panelLabel(Panel p)
 {
@@ -262,7 +284,8 @@ void PanelView::keyPressEvent(QKeyEvent *e)
 void PanelView::resizeEvent(QResizeEvent *e)
 {
   QGraphicsView::resizeEvent(e);
-  fEditor->fit();
+  if(fEditor->isFitted())
+    fEditor->fit();
 }
 
 void PanelView::wheelEvent(QWheelEvent *e)
@@ -270,9 +293,9 @@ void PanelView::wheelEvent(QWheelEvent *e)
   // ⌘/Ctrl + wheel zooms, the wheel alone scrolls
   if(e->modifiers() & Qt::ControlModifier)
   {
-    const double f = e->angleDelta().y() > 0 ? 1.15 : 1.0 / 1.15;
     setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
-    scale(f, f);
+    fEditor->zoomBy(e->angleDelta().y() > 0 ? 1.15 : 1.0 / 1.15);
+    setTransformationAnchor(QGraphicsView::AnchorViewCenter);
     return;
   }
   QGraphicsView::wheelEvent(e);
@@ -288,29 +311,34 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
 
   auto bar = new QHBoxLayout;
   fPanel = new QComboBox;
-  fAdd = new QToolButton;
-  fAdd->setText(QStringLiteral("Add Element"));
-  fAdd->setPopupMode(QToolButton::InstantPopup);
-  auto addMenu = new QMenu(fAdd);
-  for(auto t: allElementTypes())
-    addMenu->addAction(displayName(t), this, [this, t] {
-      const QPoint center = fView->mapToScene(fView->viewport()->rect().center()).toPoint();
-      addElement(t, center - QPoint(50, 50));
-    });
-  fAdd->setMenu(addMenu);
   fSnap = new QCheckBox(QStringLiteral("Snap to grid"));
   fGrid = new QSpinBox;
   fGrid->setRange(1, 200);
   fGrid->setSuffix(QStringLiteral(" px"));
   fFit = new QPushButton(QStringLiteral("Fit"));
-  fFit->setToolTip(QStringLiteral("Fit the panel in the window (⌘ + mouse wheel zooms)"));
+  fFit->setToolTip(QStringLiteral("Fit the whole panel in the window (⌘0)"));
+  fZoomOut = new QToolButton;
+  fZoomOut->setText(QStringLiteral("−"));
+  fZoomOut->setToolTip(QStringLiteral("Zoom out (⌘-, or ⌘ + mouse wheel)"));
+  fZoomIn = new QToolButton;
+  fZoomIn->setText(QStringLiteral("+"));
+  fZoomIn->setToolTip(QStringLiteral("Zoom in (⌘=, or ⌘ + mouse wheel)"));
+  fZoom = new QComboBox;
+  fZoom->setObjectName(QStringLiteral("zoom"));
+  fZoom->setToolTip(QStringLiteral("Zoom: 100% shows the panel image at full size, 20% about as Reason shows it at 100%"));
+  for(int z: {10, 20, 25, 33, 50, 75, 100, 150, 200, 400})
+    fZoom->addItem(QStringLiteral("%1%").arg(z), z / 100.0);
+  fZoom->setMinimumContentsLength(4);
+  fZoom->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  fPreview = new QPushButton(QStringLiteral("Preview"));
+  fPreview->setObjectName(QStringLiteral("preview"));
+  fPreview->setToolTip(QStringLiteral("Shows the panels of the device at full size or at the scale Reason shows them (⌘⇧P)"));
   {
     QSettings s;
     fSnap->setChecked(s.value(QStringLiteral("editor/snap"), true).toBool());
     fGrid->setValue(s.value(QStringLiteral("editor/grid"), 5).toInt());
   }
   bar->addWidget(fPanel);
-  bar->addWidget(fAdd);
   fAlign = new QToolButton;
   fAlign->setText(QStringLiteral("Align"));
   fAlign->setToolTip(QStringLiteral("Align the selected elements (a single element aligns to the panel)"));
@@ -353,7 +381,12 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   bar->addWidget(fAutoLabel);
   bar->addWidget(fSnap);
   bar->addWidget(fGrid);
+  bar->addSpacing(8);
+  bar->addWidget(fZoomOut);
+  bar->addWidget(fZoom);
+  bar->addWidget(fZoomIn);
   bar->addWidget(fFit);
+  bar->addWidget(fPreview);
   v->addLayout(bar);
 
   fScene = new QGraphicsScene(this);
@@ -654,8 +687,8 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   // the properties pane is shown by the window (in a side dock), the panel takes all the room here
   v->addWidget(fView, 1);
 
-  auto hint = new QLabel(QStringLiteral("Drag images from the Media Library onto the panel, or use Add Element. Arrow keys "
-                                        "move the selection (Shift: 10 steps), Delete removes it."));
+  auto hint = new QLabel(QStringLiteral("Drag images from the Media Library onto the panel (or use Element > Add). Arrow keys "
+                                        "move the selection (Shift: 10 steps), Delete removes it, ⌘ + mouse wheel zooms."));
   hint->setWordWrap(true);
   hint->setStyleSheet(QStringLiteral("color: palette(placeholder-text); font-size: 11px;"));
   v->addWidget(hint);
@@ -667,6 +700,10 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   connect(fSnap, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("editor/snap"), on); });
   connect(fGrid, &QSpinBox::valueChanged, this, [](int g) { QSettings().setValue(QStringLiteral("editor/grid"), g); });
   connect(fFit, &QPushButton::clicked, this, &PanelEditor::fit);
+  connect(fZoomIn, &QToolButton::clicked, this, &PanelEditor::zoomIn);
+  connect(fZoomOut, &QToolButton::clicked, this, &PanelEditor::zoomOut);
+  connect(fZoom, &QComboBox::activated, this, [this](int i) { setZoom(fZoom->itemData(i).toDouble()); });
+  connect(fPreview, &QPushButton::clicked, this, &PanelEditor::showPreview);
   connect(fScene, &QGraphicsScene::selectionChanged, this, [this] {
     if(fUpdating)
       return;
@@ -938,8 +975,9 @@ void PanelEditor::setProject(const Generator *generator, const QList<Element> &e
   }
   const QRectF before = fScene->sceneRect();
   rebuildScene();
-  if(fScene->sceneRect() != before)
+  if(fScene->sceneRect() != before && fFitMode)
     fit();
+  emit projectShown();
 }
 
 QImage PanelEditor::firstFrame(const QString &path)
@@ -1351,9 +1389,208 @@ void PanelEditor::updateLabelColumn(const Element *e)
 
 void PanelEditor::fit()
 {
-  if(fScene->sceneRect().isEmpty())
+  fFitMode = true;
+  if(!fScene->sceneRect().isEmpty())
+    fView->fitInView(fScene->sceneRect(), Qt::KeepAspectRatio);
+  updateZoomLabel();
+}
+
+double PanelEditor::zoom() const { return fView->transform().m11(); }
+
+void PanelEditor::setZoom(double z)
+{
+  z = std::clamp(z, 0.02, 8.0);
+  fFitMode = false;
+  fView->setTransform(QTransform::fromScale(z, z));
+  updateZoomLabel();
+}
+
+void PanelEditor::zoomBy(double factor) { setZoom(zoom() * factor); }
+
+void PanelEditor::zoomIn()
+{
+  // the next preset step up (or 25% more past the last one)
+  const double z = zoom();
+  for(int i = 0; i < kZoomPresets; i++)
+    if(fZoom->itemData(i).toDouble() > z * 1.01)
+    {
+      setZoom(fZoom->itemData(i).toDouble());
+      return;
+    }
+  zoomBy(1.25);
+}
+
+void PanelEditor::zoomOut()
+{
+  const double z = zoom();
+  for(int i = kZoomPresets - 1; i >= 0; i--)
+    if(fZoom->itemData(i).toDouble() < z * 0.99)
+    {
+      setZoom(fZoom->itemData(i).toDouble());
+      return;
+    }
+  zoomBy(0.8);
+}
+
+void PanelEditor::updateZoomLabel()
+{
+  const double z = zoom();
+  const QString text = QStringLiteral("%1%").arg(qRound(z * 100));
+  // a preset is selected; any other zoom (fit, mouse wheel) is shown as an extra entry at the end
+  int preset = -1;
+  for(int i = 0; i < kZoomPresets; i++)
+    if(std::abs(fZoom->itemData(i).toDouble() - z) < 0.001)
+      preset = i;
+  QSignalBlocker block(fZoom);
+  // drop the previous custom entry (after the 10 presets)
+  if(fZoom->count() > kZoomPresets)
+    fZoom->removeItem(fZoom->count() - 1);
+  if(preset >= 0)
+    fZoom->setCurrentIndex(preset);
+  else
+  {
+    fZoom->addItem(text, z);
+    fZoom->setCurrentIndex(fZoom->count() - 1);
+  }
+  fZoomIn->setEnabled(z < 8.0 - 1e-6);
+  fZoomOut->setEnabled(z > 0.02 + 1e-6);
+  emit zoomChanged(z);
+}
+
+void PanelEditor::showPreview()
+{
+  // one window: shown again (and raised) when already open
+  if(auto open = findChild<QDialog *>(QStringLiteral("panelPreview")))
+  {
+    open->show();
+    open->raise();
+    open->activateWindow();
     return;
-  fView->fitInView(fScene->sceneRect(), Qt::KeepAspectRatio);
+  }
+  auto dialog = new QDialog(this, Qt::Window);
+  dialog->setObjectName(QStringLiteral("panelPreview"));
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowTitle(QStringLiteral("Panel Preview"));
+  dialog->resize(980, 760);
+  auto v = new QVBoxLayout(dialog);
+  auto bar = new QHBoxLayout;
+  auto panels = new QComboBox;
+  panels->setObjectName(QStringLiteral("previewPanels"));
+  auto scale = new QComboBox;
+  scale->setObjectName(QStringLiteral("previewScale"));
+  scale->addItem(QStringLiteral("Fit to window"), 0.0);
+  scale->addItem(QStringLiteral("Full size (100%, the panel images)"), 1.0);
+  scale->addItem(QStringLiteral("75%"), 0.75);
+  scale->addItem(QStringLiteral("50%"), 0.5);
+  scale->addItem(QStringLiteral("40% (about Reason at 200% zoom)"), 0.4);
+  scale->addItem(QStringLiteral("25%"), 0.25);
+  scale->addItem(QStringLiteral("20% (about Reason at 100% zoom)"), 0.2);
+  scale->addItem(QStringLiteral("10%"), 0.1);
+  scale->setCurrentIndex(scale->findData(QSettings().value(QStringLiteral("preview/scale"), 0.0).toDouble()));
+  if(scale->currentIndex() < 0)
+    scale->setCurrentIndex(0);
+  auto sizeInfo = new QLabel;
+  sizeInfo->setStyleSheet(QStringLiteral("color: palette(placeholder-text);"));
+  bar->addWidget(new QLabel(QStringLiteral("Show")));
+  bar->addWidget(panels);
+  bar->addWidget(new QLabel(QStringLiteral("Scale")));
+  bar->addWidget(scale);
+  bar->addWidget(sizeInfo, 1);
+  v->addLayout(bar);
+  auto area = new QScrollArea;
+  area->setWidgetResizable(true);
+  area->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+  area->setStyleSheet(QStringLiteral("QScrollArea { background: #2b2b2b; }"));
+  v->addWidget(area, 1);
+
+  auto fillPanels = [this, panels] {
+    const QVariant current = panels->currentData();
+    QSignalBlocker block(panels);
+    panels->clear();
+    if(!fGenerator)
+      return;
+    panels->addItem(QStringLiteral("All panels"), -1);
+    for(auto p: fGenerator->availablePanels())
+      panels->addItem(panelLabel(p), int(p));
+    const int i = panels->findData(current);
+    panels->setCurrentIndex(i >= 0 ? i : 0);
+  };
+
+  auto render = [this, dialog, panels, scale, area, sizeInfo] {
+    if(!fGenerator)
+      return;
+    QList<Panel> shown;
+    if(panels->currentData().toInt() < 0)
+      shown = fGenerator->availablePanels();
+    else
+      shown << Panel(panels->currentData().toInt());
+    double s = scale->currentData().toDouble();
+    const QSettings settings;
+    if(s <= 0)
+    {
+      // fit the widest panel to the width, and one panel to the height
+      int maxW = 1, maxH = 1;
+      for(auto p: shown)
+      {
+        maxW = std::max(maxW, fGenerator->width());
+        maxH = std::max(maxH, fGenerator->height(p));
+      }
+      const QSize room = area->viewport()->size() - QSize(40, 60);
+      s = std::min(double(room.width()) / maxW, double(room.height()) / maxH);
+      s = std::clamp(s, 0.02, 1.0);
+    }
+    const qreal dpr = dialog->devicePixelRatioF();
+    auto content = new QWidget;
+    content->setObjectName(QStringLiteral("previewContent"));
+    content->setStyleSheet(QStringLiteral("background: #2b2b2b; color: #ddd;"));
+    auto cv = new QVBoxLayout(content);
+    cv->setSpacing(6);
+    for(auto p: shown)
+    {
+      const QImage full = fGenerator->panelPreview(p, true, true);
+      const QSize logical(std::max(1, qRound(full.width() * s)), std::max(1, qRound(full.height() * s)));
+      QImage img = full.scaled(logical * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+      img.setDevicePixelRatio(dpr);
+      auto title = new QLabel(QStringLiteral("<b>%1</b> · %2 x %3 px image · shown at %4%")
+                                .arg(panelLabel(p))
+                                .arg(full.width())
+                                .arg(full.height())
+                                .arg(qRound(s * 100)));
+      auto picture = new QLabel;
+      picture->setObjectName(QStringLiteral("preview_%1").arg(toString(p)));
+      picture->setPixmap(QPixmap::fromImage(img));
+      picture->setFixedSize(logical);
+      cv->addWidget(title, 0, Qt::AlignHCenter);
+      cv->addWidget(picture, 0, Qt::AlignHCenter);
+      cv->addSpacing(10);
+    }
+    cv->addStretch();
+    area->setWidget(content);
+    sizeInfo->setText(QStringLiteral("Rack width %1 px at this scale (Reason: 754 px at 100% zoom)").arg(qRound(fGenerator->width() * s)));
+  };
+
+  fillPanels();
+  connect(panels, &QComboBox::currentIndexChanged, dialog, render);
+  connect(scale, &QComboBox::currentIndexChanged, dialog, [render, scale] {
+    QSettings().setValue(QStringLiteral("preview/scale"), scale->currentData().toDouble());
+    render();
+  });
+  // follows the project: redrawn after each change
+  connect(this, &PanelEditor::projectShown, dialog, [fillPanels, render] {
+    fillPanels();
+    render();
+  });
+  // a fitted preview follows the window size
+  auto resizeTimer = new QTimer(dialog);
+  resizeTimer->setSingleShot(true);
+  resizeTimer->setInterval(150);
+  connect(resizeTimer, &QTimer::timeout, dialog, [render, scale] {
+    if(scale->currentData().toDouble() <= 0)
+      render();
+  });
+  dialog->installEventFilter(new ResizeWatcher(dialog, resizeTimer));
+  dialog->show();
+  render();
 }
 
 void PanelEditor::updateProperties()
@@ -1631,7 +1868,25 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
   }
   else
   {
-    const QSize size = elementSize(e);
+    QSize size = elementSize(e);
+    const QSize panelSize(fGenerator->width(), fGenerator->height(e.panel));
+    if(isResizable(e.type) && (size.width() > panelSize.width() || size.height() > panelSize.height()))
+    {
+      switch(askOversize(e, size, panelSize))
+      {
+        case Oversize::cancel: return;
+        case Oversize::fullSize: break;  // selected below: its handles resize it, the mouse moves it
+        case Oversize::resizeToFit:
+        {
+          // proportional, in multiples of 5 (RE2DRender)
+          const double f = std::min(double(panelSize.width()) / size.width(), double(panelSize.height()) / size.height());
+          e.width = std::max(5, int(size.width() * f) / 5 * 5);
+          e.height = std::max(5, int(size.height() * f) / 5 * 5);
+          size = {e.width, e.height};
+          break;
+        }
+      }
+    }
     pos = snap(pos);
     pos.setX(qBound(0, pos.x(), qMax(0, fGenerator->width() - size.width())));
     pos.setY(qBound(0, pos.y(), qMax(0, fGenerator->height(e.panel) - size.height())));
@@ -1664,6 +1919,37 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
     setCurrentPanel(e.panel);
   }
   apply(elements, QStringLiteral("Add %1").arg(displayName(e.type)));
+}
+
+PanelEditor::Oversize PanelEditor::askOversize(const Element &e, QSize image, QSize panel)
+{
+  QMessageBox box(QMessageBox::Question, QStringLiteral("Element Larger Than the Panel"),
+                  QStringLiteral("%1 is %2 x %3 pixels, larger than the %4 panel (%5 x %6).\n\n"
+                                 "Resize it to fit the panel, or add it at full size and resize it yourself with "
+                                 "its handles (it must fit before the project can be generated)?")
+                    .arg(QFileInfo(e.image).fileName().isEmpty() ? e.name : QFileInfo(e.image).fileName())
+                    .arg(image.width())
+                    .arg(image.height())
+                    .arg(panelLabel(e.panel).toLower())
+                    .arg(panel.width())
+                    .arg(panel.height()),
+                  QMessageBox::NoButton, this);
+  auto fitButton = box.addButton(QStringLiteral("Resize to Fit"), QMessageBox::AcceptRole);
+  auto fullButton = box.addButton(QStringLiteral("Add Full Size"), QMessageBox::ActionRole);
+  box.addButton(QMessageBox::Cancel);
+  box.setDefaultButton(fitButton);
+  box.exec();
+  if(box.clickedButton() == fitButton)
+    return Oversize::resizeToFit;
+  if(box.clickedButton() == fullButton)
+    return Oversize::fullSize;
+  return Oversize::cancel;
+}
+
+void PanelEditor::addElementInView(ElementType type)
+{
+  const QPoint center = fView->mapToScene(fView->viewport()->rect().center()).toPoint();
+  addElement(type, center - QPoint(50, 50));
 }
 
 void PanelEditor::addLibraryImage(const LibraryImage &image)

@@ -57,6 +57,24 @@ public:
 
   // Adds a library image (double-click in the library) in the middle of the visible panel
   void addLibraryImage(const struct LibraryImage &image);
+  // Adds an element of this type (no image yet) in the middle of the visible panel (Element > Add menu)
+  void addElementInView(ElementType type);
+
+  // Zoom of the panel view: 1.0 = one image pixel per screen pixel (full size)
+  double zoom() const;
+  void setZoom(double zoom);
+  void zoomIn();
+  void zoomOut();
+  // Fits the whole panel in the view (and keeps it fitted when the window is resized)
+  void fit();
+  bool isFitted() const { return fFitMode; }
+
+  // Window with every panel of the device at full size or a chosen scale
+  void showPreview();
+  const Generator *generator() const { return fGenerator; }
+
+  // An element added from an image larger than its panel: what the user wants
+  enum class Oversize { resizeToFit, fullSize, cancel };
 
   // Properties of the selected element (the window docks it)
   QWidget *propertiesWidget() const { return fProps; }
@@ -70,6 +88,10 @@ public:
   QPoint snap(QPoint p) const;
 
 signals:
+  // The panels were redrawn (setProject): open previews update
+  void projectShown();
+  // The zoom of the view changed (the View menu shows it)
+  void zoomChanged(double zoom);
   // The user changed the elements: the window records it (undo) and calls setProject again
   void elementsChanged(const QList<recreate::Element> &elements, const QString &description, int mergeId = -1);
   // Template widgets moved (with or without elements): positions as in REInfo::templatePositions
@@ -112,7 +134,9 @@ private:
   void edit(const std::function<void(Element &)> &change, const QString &description, int mergeId = -1);
   void chooseImage(bool fromLibrary);
   QImage firstFrame(const QString &path);
-  void fit();
+  Oversize askOversize(const Element &e, QSize image, QSize panel);
+  void zoomBy(double factor);
+  void updateZoomLabel();
 
   const Generator *fGenerator{};
   QList<Element> fElements;
@@ -123,7 +147,11 @@ private:
   QMap<QString, QPoint> fTemplatePositions;      // as in the project
 
   QComboBox *fPanel{};
-  QToolButton *fAdd{};
+  QComboBox *fZoom{};
+  QToolButton *fZoomIn{};
+  QToolButton *fZoomOut{};
+  QPushButton *fPreview{};
+  bool fFitMode = true;
   QCheckBox *fSnap{};
   QSpinBox *fGrid{};
   QPushButton *fFit{};

@@ -12,7 +12,10 @@
 #include <QGraphicsView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QDialog>
 #include <QDir>
+#include <QFileInfo>
+#include <QToolButton>
 #include <QImage>
 #include <QListWidget>
 #include <QTimer>
@@ -394,6 +397,120 @@ private slots:
     QVERIFY(picker.lastImported().contains(grid->currentItem()->data(Qt::UserRole).toString()));
     // the other view of the library shows them too, without a restart
     QCOMPARE(dock.findChild<QListWidget *>()->count(), 2);
+  }
+
+  // an image larger than its panel: resize to fit, add at full size, or cancel
+  void oversizeImage_data()
+  {
+    QTest::addColumn<QString>("answer");
+    QTest::addColumn<int>("added");
+    QTest::addColumn<QSize>("size");
+    QTest::newRow("fit") << QStringLiteral("Resize to Fit") << 1 << QSize(2760, 690);
+    QTest::newRow("full") << QStringLiteral("Add Full Size") << 1 << QSize(0, 0);
+    QTest::newRow("cancel") << QStringLiteral("Cancel") << 0 << QSize();
+  }
+
+  void oversizeImage()
+  {
+    QFETCH(QString, answer);
+    QFETCH(int, added);
+    QFETCH(QSize, size);
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath(QStringLiteral("Huge.png"));
+    QImage big(4000, 1000, QImage::Format_ARGB32);
+    big.fill(Qt::darkGray);
+    QVERIFY(big.save(path));
+    const int before = fElements.size();
+    QTimer click;
+    bool asked = false;
+    connect(&click, &QTimer::timeout, this, [&] {
+      if(auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        for(auto b: box->buttons())
+          if(b->text() == answer)
+          {
+            asked = true;
+            b->click();
+          }
+    });
+    click.start(20);
+    fEditor->addLibraryImage(LibraryImage{path, ElementType::decal, 4000, 1000});
+    click.stop();
+    QVERIFY(asked);
+    if(added == 0)
+    {
+      QTest::qWait(50);
+      QCOMPARE(fElements.size(), before);
+      return;
+    }
+    QTRY_VERIFY(fElements.size() > before);
+    const Element &e = fElements[before];
+    QCOMPARE(QFileInfo(e.image).fileName(), QStringLiteral("Huge.png"));
+    QCOMPARE(QSize(e.width, e.height), size);  // 4000 x 1000 into 3770 x 690, in multiples of 5; full size: unchanged
+    QCOMPARE(QPoint(e.x, e.y), QPoint(0, 0));
+    QCOMPARE(fEditor->selectedIndex(), before);  // selected: its resize handles show
+    if(size.isEmpty())
+      QVERIFY(!fGenerator->elementErrors().isEmpty());  // must be resized before generating
+    else
+      QVERIFY2(fGenerator->elementErrors().isEmpty(), qPrintable(fGenerator->elementErrors().join(u'\n')));
+  }
+
+  void zoom()
+  {
+    QVERIFY(fEditor->isFitted());
+    auto combo = fEditor->findChild<QComboBox *>(QStringLiteral("zoom"));
+    QVERIFY(combo);
+    QVERIFY(combo->currentText().endsWith(u'%'));
+    fEditor->setZoom(1.0);
+    QVERIFY(!fEditor->isFitted());
+    QCOMPARE(combo->currentText(), QStringLiteral("100%"));
+    fEditor->zoomIn();
+    QCOMPARE(fEditor->zoom(), 1.5);
+    fEditor->zoomOut();
+    fEditor->zoomOut();
+    QCOMPARE(fEditor->zoom(), 0.75);
+    combo->activated(combo->findText(QStringLiteral("25%")));
+    QCOMPARE(fEditor->zoom(), 0.25);
+    // a manual zoom is kept when the window is resized
+    fWindow->resize(1200, 800);
+    QTest::qWait(50);
+    QCOMPARE(fEditor->zoom(), 0.25);
+    fEditor->fit();
+    QVERIFY(fEditor->isFitted());
+    QVERIFY(fEditor->zoom() < 0.5);
+    // the Add Element menu is in the menu bar now, not in the editor
+    for(auto b: fEditor->findChildren<QToolButton *>())
+      QVERIFY(b->text() != QStringLiteral("Add Element"));
+  }
+
+  void preview()
+  {
+    fEditor->showPreview();
+    auto dialog = fEditor->findChild<QDialog *>(QStringLiteral("panelPreview"));
+    QVERIFY(dialog);
+    auto scale = dialog->findChild<QComboBox *>(QStringLiteral("previewScale"));
+    auto panels = dialog->findChild<QComboBox *>(QStringLiteral("previewPanels"));
+    scale->setCurrentIndex(scale->findData(1.0));  // full size
+    auto front = dialog->findChild<QLabel *>(QStringLiteral("preview_front"));
+    auto back = dialog->findChild<QLabel *>(QStringLiteral("preview_back"));
+    QVERIFY(front && back);
+    QCOMPARE(front->size(), QSize(3770, 690));
+    scale->setCurrentIndex(scale->findData(0.2));  // about Reason at 100%
+    front = dialog->findChild<QLabel *>(QStringLiteral("preview_front"));
+    QCOMPARE(front->size(), QSize(754, 138));
+    if(qEnvironmentVariableIsSet("RECREATE_SHOT"))  // a picture of the preview, to look at
+      dialog->grab().save(qEnvironmentVariable("RECREATE_SHOT"));
+    panels->setCurrentIndex(panels->findText(QStringLiteral("Back")));
+    QVERIFY(!dialog->findChild<QLabel *>(QStringLiteral("preview_front")));
+    QVERIFY(dialog->findChild<QLabel *>(QStringLiteral("preview_back")));
+    // follows the project
+    QList<Element> moved = fElements;
+    moved[0].x += 100;
+    setElements(moved);
+    QVERIFY(dialog->findChild<QLabel *>(QStringLiteral("preview_back")));
+    // one window
+    fEditor->showPreview();
+    QCOMPARE(fEditor->findChildren<QDialog *>(QStringLiteral("panelPreview")).size(), 1);
+    dialog->close();
   }
 };
 

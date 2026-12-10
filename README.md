@@ -66,10 +66,22 @@ after changing the names, type or size.
 The window is laid out around the editor: the panel in the middle, the selected element under it, the device form
 on the left, the Media Library on the right (all docks can be moved, closed from the View menu, and the layout is
 remembered). The **Panels** tab is an editor: pick a panel (front, back, folded), drag images from the Media Library onto it
-(or double-click them, or use **Add Element**), move elements with the mouse or the arrow keys (Shift: 10 grid
+(or double-click them, or use **Element > Add** in the menu bar), move elements with the mouse or the arrow keys (Shift: 10 grid
 steps), snap to a grid, select several with a rubber band, and edit the selected element in the Element panel (name, type,
 panel, position, image from the library or a file). Delete removes the selection, ⌘Z / ⇧⌘Z undo and redo every
 change, ⌘ + mouse wheel zooms. Elements with a problem are outlined in red and the problem is shown next to them.
+
+**Zoom** with the − / + buttons or the zoom menu next to them, ⌘ + mouse wheel, or View > Zoom In (⌘=), Zoom Out (⌘-),
+Actual Size (⌘1: 100%, one panel image pixel per screen pixel) and Fit Panel in Window (⌘0, the **Fit** button). A
+fitted panel stays fitted when the window is resized; any other zoom is kept.
+
+**Preview** (the button, or View > Preview Panels…, ⇧⌘P) opens a window with every panel of the device (or one) at a
+chosen scale: fit to the window, full size (100%), or 75 to 10%. 20% is about the size Reason shows a device at 100%
+zoom (754 px wide), 40% about Reason at 200%. The preview follows every change made in the editor.
+
+**Images larger than the panel**: adding one asks whether to **Resize to Fit** (proportionally, in multiples of 5),
+**Add Full Size** (it is selected so that you can resize it with its handle and move it into place; the project cannot
+be generated until it fits) or **Cancel**.
 
 **Resize** an element with the square handle at its bottom right corner, or type its width and height in the
 Element panel. Proportions are kept while **Lock proportions** is on (hold Shift while dragging to do the opposite);
