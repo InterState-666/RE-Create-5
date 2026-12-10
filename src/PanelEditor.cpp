@@ -1864,29 +1864,14 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
         return;
       e.image = picked->path;
     }
-    pos = {};
   }
+  if(!fitToPanel(e))
+    return;
+  if(e.type == ElementType::background)
+    pos = {};
   else
   {
-    QSize size = elementSize(e);
-    const QSize panelSize(fGenerator->width(), fGenerator->height(e.panel));
-    if(isResizable(e.type) && (size.width() > panelSize.width() || size.height() > panelSize.height()))
-    {
-      switch(askOversize(e, size, panelSize))
-      {
-        case Oversize::cancel: return;
-        case Oversize::fullSize: break;  // selected below: its handles resize it, the mouse moves it
-        case Oversize::resizeToFit:
-        {
-          // proportional, in multiples of 5 (RE2DRender)
-          const double f = std::min(double(panelSize.width()) / size.width(), double(panelSize.height()) / size.height());
-          e.width = std::max(5, int(size.width() * f) / 5 * 5);
-          e.height = std::max(5, int(size.height() * f) / 5 * 5);
-          size = {e.width, e.height};
-          break;
-        }
-      }
-    }
+    const QSize size = elementSize(e);
     pos = snap(pos);
     pos.setX(qBound(0, pos.x(), qMax(0, fGenerator->width() - size.width())));
     pos.setY(qBound(0, pos.y(), qMax(0, fGenerator->height(e.panel) - size.height())));
@@ -1921,19 +1906,77 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
   apply(elements, QStringLiteral("Add %1").arg(displayName(e.type)));
 }
 
+bool PanelEditor::fitToPanel(Element &e)
+{
+  if(!fGenerator)
+    return true;
+  const QSize panelSize(fGenerator->width(), fGenerator->height(e.panel));
+  if(e.type == ElementType::background)
+  {
+    // a background must be the size of the panel: stretched to it, or added as a decoration to size by hand
+    const QSize image = QImageReader(e.image).size();
+    e.width = e.height = 0;
+    if(!image.isValid() || image == panelSize)
+      return true;
+    switch(askOversize(e, image, panelSize))
+    {
+      case Oversize::cancel: return false;
+      case Oversize::resizeToFit:
+        e.width = panelSize.width();
+        e.height = panelSize.height();
+        return true;
+      case Oversize::fullSize:
+        e.type = ElementType::decal;
+        e.name = nextElementName(e.type, fElements);
+        return true;
+    }
+    return true;
+  }
+  if(!isResizable(e.type))
+    return true;
+  Element natural = e;
+  natural.width = natural.height = 0;
+  const QSize size = elementSize(natural);
+  if(size.width() <= panelSize.width() && size.height() <= panelSize.height())
+    return true;
+  switch(askOversize(e, size, panelSize))
+  {
+    case Oversize::cancel: return false;
+    case Oversize::fullSize:  // selected: its handles resize it, the mouse moves it
+      e.width = e.height = 0;
+      break;
+    case Oversize::resizeToFit:
+    {
+      // proportional, in multiples of 5 (RE2DRender)
+      const double f = std::min(double(panelSize.width()) / size.width(), double(panelSize.height()) / size.height());
+      e.width = std::max(5, int(size.width() * f) / 5 * 5);
+      e.height = std::max(5, int(size.height() * f) / 5 * 5);
+      break;
+    }
+  }
+  return true;
+}
+
 PanelEditor::Oversize PanelEditor::askOversize(const Element &e, QSize image, QSize panel)
 {
-  QMessageBox box(QMessageBox::Question, QStringLiteral("Element Larger Than the Panel"),
-                  QStringLiteral("%1 is %2 x %3 pixels, larger than the %4 panel (%5 x %6).\n\n"
-                                 "Resize it to fit the panel, or add it at full size and resize it yourself with "
-                                 "its handles (it must fit before the project can be generated)?")
-                    .arg(QFileInfo(e.image).fileName().isEmpty() ? e.name : QFileInfo(e.image).fileName())
-                    .arg(image.width())
-                    .arg(image.height())
-                    .arg(panelLabel(e.panel).toLower())
-                    .arg(panel.width())
-                    .arg(panel.height()),
-                  QMessageBox::NoButton, this);
+  const bool background = e.type == ElementType::background;
+  const QString file = QFileInfo(e.image).fileName().isEmpty() ? e.name : QFileInfo(e.image).fileName();
+  const bool larger = image.width() > panel.width() || image.height() > panel.height();
+  QString text = QStringLiteral("%1 is %2 x %3 pixels, %4 the %5 panel (%6 x %7).\n\n")
+                   .arg(file)
+                   .arg(image.width())
+                   .arg(image.height())
+                   .arg(larger ? QStringLiteral("larger than") : QStringLiteral("not the size of"))
+                   .arg(panelLabel(e.panel).toLower())
+                   .arg(panel.width())
+                   .arg(panel.height());
+  text += background ? QStringLiteral("Resize it to fill the panel (stretched), or add it at full size as a decoration that you "
+                                      "resize with its handles and move into place yourself?")
+                     : QStringLiteral("Resize it to fit the panel, or add it at full size and resize it yourself with its "
+                                      "handles (it must fit before the project can be generated)?");
+  QMessageBox box(QMessageBox::Question,
+                  background ? QStringLiteral("Background of Another Size") : QStringLiteral("Element Larger Than the Panel"),
+                  text, QMessageBox::NoButton, this);
   auto fitButton = box.addButton(QStringLiteral("Resize to Fit"), QMessageBox::AcceptRole);
   auto fullButton = box.addButton(QStringLiteral("Add Full Size"), QMessageBox::ActionRole);
   box.addButton(QMessageBox::Cancel);
@@ -2076,7 +2119,11 @@ void PanelEditor::chooseImage(bool fromLibrary)
       return;
     s.setValue(QStringLiteral("editor/imageDir"), QFileInfo(path).absolutePath());
   }
-  edit([path](Element &e) { e.image = path; }, QStringLiteral("Change Element Image"));
+  Element changed = fElements[i];
+  changed.image = path;
+  if(!fitToPanel(changed))
+    return;
+  edit([changed](Element &e) { e = changed; }, QStringLiteral("Change Element Image"));
 }
 
 } // namespace recreate

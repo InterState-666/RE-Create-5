@@ -135,6 +135,8 @@ private:
   void chooseImage(bool fromLibrary);
   QImage firstFrame(const QString &path);
   Oversize askOversize(const Element &e, QSize image, QSize panel);
+  // Asks what to do with an image larger than its panel (a background: of another size); false: cancelled
+  bool fitToPanel(Element &e);
   void zoomBy(double factor);
   void updateZoomLabel();
 

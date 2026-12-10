@@ -512,6 +512,71 @@ private slots:
     QCOMPARE(fEditor->findChildren<QDialog *>(QStringLiteral("panelPreview")).size(), 1);
     dialog->close();
   }
+
+  // a background of another size (e.g. made for 3U) on a 2U panel: stretched, added as a decal, or not added
+  void backgroundOfAnotherSize_data()
+  {
+    QTest::addColumn<QString>("answer");
+    QTest::addColumn<int>("type");
+    QTest::newRow("fit") << QStringLiteral("Resize to Fit") << int(ElementType::background);
+    QTest::newRow("full") << QStringLiteral("Add Full Size") << int(ElementType::decal);
+    QTest::newRow("cancel") << QStringLiteral("Cancel") << -1;
+  }
+
+  void backgroundOfAnotherSize()
+  {
+    QFETCH(QString, answer);
+    QFETCH(int, type);
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath(QStringLiteral("Front3U.png"));
+    QImage bg(3770, 1035, QImage::Format_ARGB32);
+    bg.fill(Qt::darkBlue);
+    QVERIFY(bg.save(path));
+    const int before = fElements.size();
+    bool asked = false;
+    QTimer click;
+    connect(&click, &QTimer::timeout, this, [&] {
+      if(auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        for(auto b: box->buttons())
+          if(b->text() == answer)
+          {
+            asked = true;
+            b->click();
+          }
+    });
+    click.start(20);
+    fEditor->addLibraryImage(LibraryImage{path, ElementType::background, 3770, 1035});
+    click.stop();
+    QVERIFY(asked);
+    if(type < 0)
+    {
+      QTest::qWait(50);
+      QCOMPARE(fElements.size(), before);
+      return;
+    }
+    QTRY_VERIFY(fElements.size() > before);
+    QCOMPARE(int(fElements[before].type), type);
+    if(type == int(ElementType::background))
+    {
+      QVERIFY2(fGenerator->elementErrors().isEmpty(), qPrintable(fGenerator->elementErrors().join(u'\n')));
+      const QImage front = fGenerator->panelPreview(Panel::front, false, false);
+      QCOMPARE(front.size(), QSize(3770, 690));
+      QCOMPARE(front.pixelColor(1885, 345), QColor(Qt::darkBlue));
+    }
+  }
+
+  // the panels have no "name | manufacturer | version" text
+  void noTextOnPanels()
+  {
+    for(auto p: fGenerator->availablePanels())
+    {
+      const QImage img = fGenerator->panelPreview(p, false, false);
+      const QColor fill = img.pixelColor(img.width() / 2, img.height() - 30);
+      for(int x = img.width() / 4; x < img.width() * 3 / 4; x++)
+        for(int y = img.height() - 60; y < img.height(); y++)
+          QVERIFY2(img.pixelColor(x, y) == fill, qPrintable(toString(p)));
+    }
+  }
 };
 
 int main(int argc, char **argv)

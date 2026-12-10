@@ -403,7 +403,9 @@ void Generator::buildElements()
 
     if(e.type == ElementType::background)
     {
-      if(size != QSize(width(), height(e.panel)))
+      // an image of another size is stretched to the panel when the element says so (editor: Resize to Fit)
+      const QSize panelSize(width(), height(e.panel));
+      if(size != panelSize && QSize(e.width, e.height) != panelSize)
         error(QStringLiteral("the background must be %1 x %2 pixels (the image is %3 x %4).")
                 .arg(width()).arg(height(e.panel)).arg(size.width()).arg(size.height()));
       else if(fBackgrounds.contains(e.panel))
@@ -838,23 +840,20 @@ QList<QPair<QString, QString>> Generator::tokens() const
 QImage Generator::panelImage(Panel p) const
 {
   if(fBackgrounds.contains(p))
-    return QImage(fBackgrounds.value(p));
+  {
+    QImage bg(fBackgrounds.value(p));
+    const QSize size(width(), height(p));
+    if(!bg.isNull() && bg.size() != size)
+      bg = bg.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return bg;
+  }
   QImage img(width(), height(p), QImage::Format_ARGB32);
   img.fill(Qt::transparent);
   QPainter painter(&img);
   const bool front = p == Panel::front || p == Panel::folded_front;
   const int rail = railSize(p);
   painter.fillRect(rail, 0, img.width() - 2 * rail, img.height(), QColor(front ? "#999999" : "#555555"));
-
-  QFont font(QStringLiteral("Menlo"));
-  font.setStyleHint(QFont::Monospace);
-  font.setPixelSize(50);
-  painter.setFont(font);
-  painter.setPen(Qt::white);
-  const QString text = QStringLiteral("%1 | %2 | %3").arg(fInfo.longName, fInfo.manufacturer, fInfo.version);
-  QFontMetrics fm(font);
-  const int tw = fm.horizontalAdvance(text);
-  painter.drawText((img.width() - tw) / 2, img.height() - fm.descent() - 5, text);
+  // (re-quickstart also writes "name | manufacturer | version" at the bottom: left out, on request)
   return img;
 }
 
@@ -919,9 +918,9 @@ QList<GeneratedFile> Generator::generateFiles()
 
   for(auto p: availablePanels())
   {
-    if(fBackgrounds.contains(p))
+    if(fBackgrounds.contains(p) && QImageReader(fBackgrounds.value(p)).size() == QSize(width(), height(p)))
     {
-      // copied as is
+      // copied as is (a background of another size is stretched: written below)
       QFile f(fBackgrounds.value(p));
       if(!f.open(QIODevice::ReadOnly))
       {

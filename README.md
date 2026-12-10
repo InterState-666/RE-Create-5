@@ -81,7 +81,12 @@ zoom (754 px wide), 40% about Reason at 200%. The preview follows every change m
 
 **Images larger than the panel**: adding one asks whether to **Resize to Fit** (proportionally, in multiples of 5),
 **Add Full Size** (it is selected so that you can resize it with its handle and move it into place; the project cannot
-be generated until it fits) or **Cancel**.
+be generated until it fits) or **Cancel**. The same question comes when you choose a larger image for an element
+already on the panel, and for a panel background that is not the size of the panel (for example one made for another
+height): **Resize to Fit** stretches it to the panel, **Add Full Size** adds it as a decoration you size and place.
+
+The panels RE Create draws (when there is no background image) are plain: unlike re-quickstart, they have no
+"name | manufacturer | version" text at the bottom.
 
 **Resize** an element with the square handle at its bottom right corner, or type its width and height in the
 Element panel. Proportions are kept while **Lock proportions** is on (hold Shift while dragging to do the opposite);
