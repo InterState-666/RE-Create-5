@@ -630,7 +630,7 @@ private slots:
     // the whole element is in the scene (it can be seen and reached), with its 4 corner handles
     QVERIFY(view->sceneRect().contains(QRectF(0, 0, 4000, 1000)));
     auto hs = handles();
-    QCOMPARE(hs.size(), 4);
+    QCOMPARE(hs.size(), 8);  // corners and sides
     if(qEnvironmentVariableIsSet("RECREATE_SHOT"))  // a picture of the editor, to look at
       fWindow->grab().save(qEnvironmentVariable("RECREATE_SHOT") + QStringLiteral(".oversized.png"));
     // the top left handle is on the panel: drag it towards the middle
@@ -672,6 +672,59 @@ private slots:
     QCOMPARE(QPoint(fElements[index].x, fElements[index].y), topLeftNow);
     QVERIFY(fElements[index].x + fElements[index].width <= 3770);
     QVERIFY(fElements[index].y + fElements[index].height <= 690);
+  }
+
+  // any size: a corner changes width and height freely, a side handle one of them
+  void resizeFreely()
+  {
+    field<QCheckBox>("lockAspect")->setChecked(false);
+    auto view = fEditor->findChild<QGraphicsView *>();
+    select(QStringLiteral("Logo"));
+    QTest::qWait(30);
+    const int i = fEditor->selectedIndex();
+    QVERIFY(i >= 0);
+    auto handleAt = [&](QPointF p) -> QGraphicsRectItem * {
+      for(auto h: handles())
+        if((h->scenePos() - p).manhattanLength() < 1)
+          return h;
+      return nullptr;
+    };
+    auto rect = [&] {
+      // the corners of the element, from its handles
+      QRectF r;
+      for(auto h: handles())
+        r |= QRectF(h->scenePos(), QSizeF(0.001, 0.001));
+      return QRect(r.topLeft().toPoint(), QSize(qRound(r.width()), qRound(r.height())));
+    };
+    const QRect before = rect();
+    fEditor->setZoom(0.5);
+    // bottom right corner: wider and flatter
+    auto br = handleAt(QPointF(before.x() + before.width(), before.y() + before.height()));
+    QVERIFY(br);
+    view->centerOn(br->scenePos());
+    drag(view, br->scenePos(), br->scenePos() + QPointF(100, -20));
+    QTRY_VERIFY(fElements[i].width > 0);
+    QCOMPARE(QSize(fElements[i].width, fElements[i].height), before.size() + QSize(100, -20));
+    QCOMPARE(QPoint(fElements[i].x, fElements[i].y), before.topLeft());
+    QTest::qWait(30);
+    // right side: only the width
+    const QRect r1 = rect();
+    auto side = handleAt(QPointF(r1.x() + r1.width(), r1.y() + r1.height() / 2.0));
+    QVERIFY(side);
+    view->centerOn(side->scenePos());
+    drag(view, side->scenePos(), side->scenePos() + QPointF(50, 40));
+    QTRY_COMPARE(fElements[i].width, r1.width() + 50);
+    QCOMPARE(fElements[i].height, r1.height());
+    QTest::qWait(30);
+    // top side: the bottom stays
+    const QRect r2 = rect();
+    auto topSide = handleAt(QPointF(r2.left() + r2.width() / 2.0, r2.top()));
+    QVERIFY(topSide);
+    view->centerOn(topSide->scenePos());
+    drag(view, topSide->scenePos(), topSide->scenePos() + QPointF(0, -30));
+    QTRY_COMPARE(fElements[i].height, r2.height() + 30);
+    QCOMPARE(fElements[i].y + fElements[i].height, r2.y() + r2.height());
+    QCOMPARE(fElements[i].width, r2.width());
   }
 };
 

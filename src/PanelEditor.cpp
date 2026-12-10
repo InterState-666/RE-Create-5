@@ -146,31 +146,42 @@ private:
   QSize fSize;
   QSize fPanelSize;
   QPoint fStart;
-  class ResizeHandle *fHandles[4]{};
+  class ResizeHandle *fHandles[8]{};
   friend class ResizeHandle;
 };
 
-// Squares at the corners of the selected element: drag one to resize (the opposite corner stays in place; the
-// proportions are kept unless "Lock proportions" is off or Shift is held). Sizes are multiples of 5 and the element
-// is kept on the panel: an element larger than the panel (added at full size) shrinks onto it.
+// Squares on the corners and the middle of the sides of the selected element: drag one to resize to any size (the
+// opposite side stays in place). Proportions are kept only while "Lock proportions" is on or Shift is held (corners).
+// Sizes are multiples of 5 and the element is kept on the panel: one larger than the panel (added at full size)
+// shrinks onto it.
 class ResizeHandle : public QGraphicsRectItem
 {
 public:
-  // corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right
-  ResizeHandle(ElementItem *item, int corner) : QGraphicsRectItem(-6, -6, 12, 12, item), fItem(item), fCorner(corner)
+  // 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 top, 5 bottom, 6 left, 7 right
+  static constexpr int kCount = 8;
+  ResizeHandle(ElementItem *item, int which) : QGraphicsRectItem(-6, -6, 12, 12, item), fItem(item), fWhich(which)
   {
     setFlag(ItemIgnoresTransformations);  // same size on screen at any zoom
     setBrush(Qt::white);
     setPen(QPen(QColor(0x1e, 0x88, 0xe5), 2));
-    setCursor(corner == 0 || corner == 3 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+    setCursor(which == 0 || which == 3   ? Qt::SizeFDiagCursor
+              : which == 1 || which == 2 ? Qt::SizeBDiagCursor
+              : which <= 5               ? Qt::SizeVerCursor
+                                         : Qt::SizeHorCursor);
     setZValue(10);
     setAcceptedMouseButtons(Qt::LeftButton);
   }
 
-  bool right() const { return fCorner == 1 || fCorner == 3; }
-  bool bottom() const { return fCorner >= 2; }
+  bool left() const { return fWhich == 0 || fWhich == 2 || fWhich == 6; }
+  bool right() const { return fWhich == 1 || fWhich == 3 || fWhich == 7; }
+  bool top() const { return fWhich == 0 || fWhich == 1 || fWhich == 4; }
+  bool bottom() const { return fWhich == 2 || fWhich == 3 || fWhich == 5; }
+  bool corner() const { return fWhich < 4; }
 
-  void place(QSize size) { setPos(right() ? size.width() : 0, bottom() ? size.height() : 0); }
+  void place(QSize size)
+  {
+    setPos(left() ? 0 : right() ? size.width() : size.width() / 2.0, top() ? 0 : bottom() ? size.height() : size.height() / 2.0);
+  }
 
 protected:
   void mousePressEvent(QGraphicsSceneMouseEvent *e) override
@@ -179,48 +190,66 @@ protected:
     e->accept();
   }
 
+  // one axis: the dragged side follows the mouse, the other stays (on the panel); an axis not dragged keeps its
+  // extent, cut to the panel
+  static void axis(bool low, bool high, int start, int length, int mouse, int panel, int &outPos, int &outLength, int &room)
+  {
+    const int end = start + length;
+    if(low)  // the low side (left / top) moves, the high one stays
+    {
+      const int anchor = qBound(0, end, panel);
+      outPos = qBound(0, mouse, anchor - 5);
+      outLength = anchor - outPos;
+      room = anchor;
+    }
+    else if(high)
+    {
+      const int anchor = qBound(0, start, panel - 5);
+      outLength = qBound(5, mouse - anchor, panel - anchor);
+      outPos = anchor;
+      room = panel - anchor;
+    }
+    else
+    {
+      outPos = qBound(0, start, panel - 5);
+      outLength = qBound(5, std::min(end, panel) - outPos, panel - outPos);
+      room = outLength;
+    }
+  }
+
   void mouseMoveEvent(QGraphicsSceneMouseEvent *e) override
   {
     const QSize panel = fItem->fPanelSize;
-    // the corner that stays, and the dragged one (on the panel)
-    QPoint anchor(right() ? fStart.left() : fStart.left() + fStart.width(), bottom() ? fStart.top() : fStart.top() + fStart.height());
-    // an element larger than the panel: its corner past the edge stays on the edge
-    anchor.setX(qBound(0, anchor.x(), panel.width()));
-    anchor.setY(qBound(0, anchor.y(), panel.height()));
-    QPoint m = fItem->fEditor->snap(e->scenePos().toPoint());
-    m.setX(qBound(0, m.x(), panel.width()));
-    m.setY(qBound(0, m.y(), panel.height()));
-    int w = qMax(5, std::abs(m.x() - anchor.x()));
-    int h = qMax(5, std::abs(m.y() - anchor.y()));
-    const bool keep = fItem->fEditor->lockAspect() != bool(e->modifiers() & Qt::ShiftModifier);
+    const QPoint m = fItem->fEditor->snap(e->scenePos().toPoint());
+    int x, y, w, h, roomW, roomH;
+    axis(left(), right(), fStart.left(), fStart.width(), m.x(), panel.width(), x, w, roomW);
+    axis(top(), bottom(), fStart.top(), fStart.height(), m.y(), panel.height(), y, h, roomH);
+    const bool keep = corner() && fItem->fEditor->lockAspect() != bool(e->modifiers() & Qt::ShiftModifier);
     if(keep && fStart.width() > 0 && fStart.height() > 0)
     {
-      // follow the larger change, keep the proportions
-      const double sc = std::max(double(w) / fStart.width(), double(h) / fStart.height());
-      w = int(std::lround(fStart.width() * sc));
-      h = int(std::lround(fStart.height() * sc));
+      // follow the larger change, keep the proportions, within the room on the panel
+      double sc = std::max(double(w) / fStart.width(), double(h) / fStart.height());
+      sc = std::min({sc, double(roomW) / fStart.width(), double(roomH) / fStart.height()});
+      const int kw = std::max(5, int(fStart.width() * sc)), kh = std::max(5, int(fStart.height() * sc));
+      if(left())
+        x += w - kw;
+      if(top())
+        y += h - kh;
+      w = kw;
+      h = kh;
     }
-    // room on the panel from the anchor
-    const int roomW = right() ? panel.width() - std::max(0, anchor.x()) : std::min(anchor.x(), panel.width());
-    const int roomH = bottom() ? panel.height() - std::max(0, anchor.y()) : std::min(anchor.y(), panel.height());
-    if(keep && fStart.width() > 0 && fStart.height() > 0 && (w > roomW || h > roomH))
-    {
-      const double sc = std::min(double(roomW) / w, double(roomH) / h);
-      w = int(w * sc);
-      h = int(h * sc);
-    }
-    w = std::min(w, std::max(5, roomW));
-    h = std::min(h, std::max(5, roomH));
-    // multiples of 5: Reason draws the panels at 5 x
-    w = std::max(5, w / 5 * 5);
-    h = std::max(5, h / 5 * 5);
-    const QPoint pos(right() ? anchor.x() : anchor.x() - w, bottom() ? anchor.y() : anchor.y() - h);
-    fItem->setSize(QSize(w, h));
+    // multiples of 5: Reason draws the panels at 5 x (the side that stays does not move)
+    const int w5 = std::max(5, w / 5 * 5), h5 = std::max(5, h / 5 * 5);
+    if(left())
+      x += w - w5;
+    if(top())
+      y += h - h5;
+    fItem->setSize(QSize(w5, h5));
     fItem->fResizing = true;  // the position is set here, not snapped or kept on the panel by the item
-    fItem->setPos(pos);
+    fItem->setPos(x, y);
     fItem->fResizing = false;
     fItem->placeHandles();
-    fItem->fEditor->showSizeTip(QSize(w, h));
+    fItem->fEditor->showSizeTip(QSize(w5, h5));
   }
 
   void mouseReleaseEvent(QGraphicsSceneMouseEvent *) override
@@ -232,7 +261,7 @@ protected:
 
 private:
   ElementItem *fItem;
-  int fCorner;
+  int fWhich;
   QRect fStart;
 };
 
@@ -247,7 +276,7 @@ void ElementItem::updateHandle()
 {
   const bool show = isSelected() && fEditor->canResize(fIndex) && scene() && scene()->selectedItems().size() == 1;
   if(show && !fHandles[0])
-    for(int c = 0; c < 4; c++)
+    for(int c = 0; c < ResizeHandle::kCount; c++)
       fHandles[c] = new ResizeHandle(this, c);
   for(auto h: fHandles)
     if(h)
@@ -447,7 +476,8 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
     s->setKeyboardTracking(false);
   }
   fLockAspect = new QCheckBox(QStringLiteral("Lock proportions"));
-  fLockAspect->setChecked(QSettings().value(QStringLiteral("editor/lockAspect"), true).toBool());
+  fLockAspect->setChecked(QSettings().value(QStringLiteral("editor/keepProportions"), false).toBool());
+  fLockAspect->setToolTip(QStringLiteral("Keep the width / height ratio when resizing (or hold Shift while dragging a corner)"));
   fOriginalSize = new QPushButton(QStringLiteral("Original Size"));
   fOriginalSize->setToolTip(QStringLiteral("Use the image at its own size"));
   auto sizeRow = new QHBoxLayout;
@@ -923,7 +953,7 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
     const QSize cur = elementSize(fElements[selectedIndex()]);
     setSize(fLockAspect->isChecked() && cur.height() > 0 ? int(std::lround(double(h) * cur.width() / cur.height())) : cur.width(), h);
   });
-  connect(fLockAspect, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("editor/lockAspect"), on); });
+  connect(fLockAspect, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("editor/keepProportions"), on); });
   connect(fOriginalSize, &QPushButton::clicked, this, [this] {
     edit([](Element &e) { e.width = e.height = 0; }, QStringLiteral("Resize Element"));
   });

@@ -90,8 +90,9 @@ of its corner handles shrinks it onto the panel.
 The panels RE Create draws (when there is no background image) are plain: unlike re-quickstart, they have no
 "name | manufacturer | version" text at the bottom.
 
-**Resize** an element with the square handles at its corners (the opposite corner stays in place), or type its width and height in the
-Element panel. Proportions are kept while **Lock proportions** is on (hold Shift while dragging to do the opposite);
+**Resize** an element to any size with the square handles on its corners and sides (the opposite side stays in
+place), or type its width and height in the
+Element panel. Resizing is free by default; proportions are kept while **Lock proportions** is on (or hold Shift while dragging a corner);
 **Original Size** goes back to the image's own size. The generated project gets a resized copy of the image (every
 frame of a filmstrip is resized, the copy is named like `Knob_01_90x100_63frames`), the original stays in the media
 library. Sockets and backgrounds keep their size, because Reason draws them at a fixed size.
