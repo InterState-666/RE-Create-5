@@ -399,6 +399,9 @@ private slots:
 
 int main(int argc, char **argv)
 {
+  // the import test answers modal message boxes itself: run offscreen, also when started outside ctest
+  if(qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+    qputenv("QT_QPA_PLATFORM", "offscreen");
   QApplication app(argc, argv);
   Q_INIT_RESOURCE(templates);
   TestEditor t;
