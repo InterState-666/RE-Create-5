@@ -10,6 +10,7 @@
 #include <QPoint>
 #include <QImage>
 #include <QWidget>
+#include <optional>
 
 class QCheckBox;
 class QComboBox;
@@ -110,7 +111,8 @@ private:
   QPoint guideSnap(int index, QRect r);
   void hideGuides();
   void showSizeTip(QSize size);
-  void resized(int index, QSize size);
+  // resized with a handle (a corner other than the bottom right one also moves it)
+  void resized(int index, QSize size, std::optional<QPoint> pos = std::nullopt);
   QList<int> selectedIndexes() const;
   void setSize(int w, int h);
   // Elements (index >= 0) and template widgets (index -1, -2... for fTemplate[0], [1]...) on the current panel

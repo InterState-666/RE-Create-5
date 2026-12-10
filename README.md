@@ -84,11 +84,13 @@ zoom (754 px wide), 40% about Reason at 200%. The preview follows every change m
 be generated until it fits) or **Cancel**. The same question comes when you choose a larger image for an element
 already on the panel, and for a panel background that is not the size of the panel (for example one made for another
 height): **Resize to Fit** stretches it to the panel, **Add Full Size** adds it as a decoration you size and place.
+An element larger than the panel is shown whole, with the edge of the panel dashed in orange over it; dragging one
+of its corner handles shrinks it onto the panel.
 
 The panels RE Create draws (when there is no background image) are plain: unlike re-quickstart, they have no
 "name | manufacturer | version" text at the bottom.
 
-**Resize** an element with the square handle at its bottom right corner, or type its width and height in the
+**Resize** an element with the square handles at its corners (the opposite corner stays in place), or type its width and height in the
 Element panel. Proportions are kept while **Lock proportions** is on (hold Shift while dragging to do the opposite);
 **Original Size** goes back to the image's own size. The generated project gets a resized copy of the image (every
 frame of a filmstrip is resized, the copy is named like `Knob_01_90x100_63frames`), the original stays in the media

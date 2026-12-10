@@ -9,6 +9,8 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGraphicsItem>
+#include <QGraphicsRectItem>
+#include <QMouseEvent>
 #include <QGraphicsView>
 #include <QLabel>
 #include <QLineEdit>
@@ -576,6 +578,100 @@ private slots:
         for(int y = img.height() - 60; y < img.height(); y++)
           QVERIFY2(img.pixelColor(x, y) == fill, qPrintable(toString(p)));
     }
+  }
+
+  // drags with the left button held, in the view (as a user does)
+  void drag(QGraphicsView *view, QPointF fromScene, QPointF toScene)
+  {
+    auto vp = view->viewport();
+    const QPoint from = view->mapFromScene(fromScene), to = view->mapFromScene(toScene);
+    auto send = [vp](QEvent::Type type, QPoint p, Qt::MouseButtons buttons) {
+      QMouseEvent e(type, p, vp->mapToGlobal(p), Qt::LeftButton, buttons, Qt::NoModifier);
+      QApplication::sendEvent(vp, &e);
+    };
+    send(QEvent::MouseButtonPress, from, Qt::LeftButton);
+    for(int i = 1; i <= 5; i++)
+      send(QEvent::MouseMove, from + (to - from) * i / 5, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, to, Qt::NoButton);
+  }
+
+  QList<QGraphicsRectItem *> handles()
+  {
+    QList<QGraphicsRectItem *> list;
+    for(auto item: fEditor->findChild<QGraphicsView *>()->scene()->items())
+      if(auto r = qgraphicsitem_cast<QGraphicsRectItem *>(item))
+        if(r->isVisible() && r->rect() == QRectF(-6, -6, 12, 12) && (r->flags() & QGraphicsItem::ItemIgnoresTransformations))
+          list << r;
+    return list;
+  }
+
+  // an element added at full size, larger than the panel, has handles on the panel and can be resized onto it
+  void resizeOversized()
+  {
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath(QStringLiteral("Huge.png"));
+    QImage big(4000, 1000, QImage::Format_ARGB32);
+    big.fill(Qt::darkGray);
+    QVERIFY(big.save(path));
+    QTimer click;
+    connect(&click, &QTimer::timeout, this, [] {
+      if(auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        for(auto b: box->buttons())
+          if(b->text() == QStringLiteral("Add Full Size"))
+            b->click();
+    });
+    click.start(20);
+    const int index = fElements.size();
+    fEditor->addLibraryImage(LibraryImage{path, ElementType::decal, 4000, 1000});
+    click.stop();
+    QTRY_VERIFY(fElements.size() > index);
+    QTest::qWait(50);
+    auto view = fEditor->findChild<QGraphicsView *>();
+    // the whole element is in the scene (it can be seen and reached), with its 4 corner handles
+    QVERIFY(view->sceneRect().contains(QRectF(0, 0, 4000, 1000)));
+    auto hs = handles();
+    QCOMPARE(hs.size(), 4);
+    if(qEnvironmentVariableIsSet("RECREATE_SHOT"))  // a picture of the editor, to look at
+      fWindow->grab().save(qEnvironmentVariable("RECREATE_SHOT") + QStringLiteral(".oversized.png"));
+    // the top left handle is on the panel: drag it towards the middle
+    QGraphicsRectItem *topLeft = nullptr, *bottomRight = nullptr;
+    for(auto h: hs)
+    {
+      if(h->scenePos() == QPointF(0, 0))
+        topLeft = h;
+      if(h->scenePos() == QPointF(4000, 1000))
+        bottomRight = h;
+    }
+    QVERIFY(topLeft && bottomRight);
+    field<QCheckBox>("lockAspect")->setChecked(true);
+    fEditor->setZoom(0.25);
+    view->centerOn(0, 0);
+    drag(view, topLeft->scenePos(), QPointF(1000, 300));
+    QTRY_VERIFY(fElements[index].width > 0);
+    // proportions kept, on the panel, multiples of 5, the bottom right corner stays (then shrunk onto the panel)
+    const Element &e = fElements[index];
+    QVERIFY2(e.x >= 0 && e.y >= 0 && e.x + e.width <= 3770 && e.y + e.height <= 690,
+             qPrintable(QStringLiteral("%1,%2 %3x%4").arg(e.x).arg(e.y).arg(e.width).arg(e.height)));
+    QCOMPARE(e.width % 5, 0);
+    QCOMPARE(e.height % 5, 0);
+    QVERIFY(std::abs(double(e.width) / e.height - 4.0) < 0.1);
+    QVERIFY(fGenerator->elementErrors().isEmpty());
+
+    // and the bottom right handle makes it smaller (the top left corner stays)
+    QTest::qWait(50);
+    const QSize before(fElements[index].width, fElements[index].height);
+    QGraphicsRectItem *br = nullptr;
+    for(auto h: handles())
+      if(h->scenePos() == QPointF(e.x + e.width, e.y + e.height))
+        br = h;
+    QVERIFY(br);
+    view->centerOn(br->scenePos());
+    const QPoint topLeftNow(e.x, e.y);
+    drag(view, br->scenePos(), br->scenePos() - QPointF(800, 200));
+    QTRY_VERIFY(fElements[index].width < before.width());
+    QCOMPARE(QPoint(fElements[index].x, fElements[index].y), topLeftNow);
+    QVERIFY(fElements[index].x + fElements[index].width <= 3770);
+    QVERIFY(fElements[index].y + fElements[index].height <= 690);
   }
 };
 
