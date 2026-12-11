@@ -6,6 +6,8 @@
 #include <QMap>
 #include <memory>
 
+class QAbstractButton;
+class Section;
 class QCheckBox;
 class QComboBox;
 class QScrollArea;
@@ -84,7 +86,8 @@ private:
   QLabel *fShortCounter{};
   QComboBox *fType{};
   QComboBox *fSize{};
-  QCheckBox *fLabelJacks{};
+  QAbstractButton *fLabelJacks{};  // the switch of fJackSection
+  ::Section *fJackSection{};
   QLabel *fErrors{};
   QPushButton *fSaveZip{};
   QPushButton *fSaveFolder{};

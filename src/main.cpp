@@ -1,3 +1,4 @@
+#include "BigIndicatorStyle.h"
 #include "MainWindow.h"
 #include "ProjectFile.h"
 #include "ProjectWriter.h"
@@ -18,6 +19,8 @@ int main(int argc, char *argv[])
   QApplication::setApplicationName(QStringLiteral("RE Create"));
   QApplication::setApplicationVersion(QStringLiteral(RECREATE_VERSION));
   QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon/RECreate.png")));
+  // Button Designer's look: the native style with larger check boxes and radio buttons
+  QApplication::setStyle(new BigIndicatorStyle);
 
   QCommandLineParser parser;
   parser.addHelpOption();

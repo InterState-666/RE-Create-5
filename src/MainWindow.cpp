@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Section.h"
 #include "MediaLibraryWidget.h"
 #include "PanelEditor.h"
 #include "ProjectFile.h"
@@ -131,17 +132,50 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
   setWindowTitle(QStringLiteral("RE Create"));
 
+  // the form in Button Designer's section cards
   auto formWidget = new QWidget;
-  auto form = new QFormLayout(formWidget);
-  form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-  form->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
-  // labels above their field: the fields and descriptions get the whole width of the side panel
-  form->setRowWrapPolicy(QFormLayout::WrapAllRows);
+  auto column = new QVBoxLayout(formWidget);
+  column->setContentsMargins(8, 8, 8, 8);
+  column->setSpacing(8);
+  auto newSection = [column](const QString &title, bool hasSwitch, const QString &key, Section **out = nullptr) {
+    auto section = new Section(title, hasSwitch, QStringLiteral("Device/") + key);
+    auto f = new QFormLayout(section->body());
+    f->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    f->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
+    // labels above their field: the fields and descriptions get the whole width of the side panel
+    f->setRowWrapPolicy(QFormLayout::WrapAllRows);
+    f->setContentsMargins(12, 8, 12, 10);
+    column->addWidget(section);
+    if(out)
+      *out = section;
+    return f;
+  };
 
   auto intro = new QLabel(QStringLiteral("Fill out the form to generate a blank Rack Extension that builds with re-cmake "
                                          "(RE SDK %1, Reason 14+).").arg(QLatin1String(kSdkVersion)));
   intro->setWordWrap(true);
-  form->addRow(intro);
+  column->addWidget(intro);
+  // as in Button Designer: fold or open every section
+  {
+    auto row = new QHBoxLayout;
+    row->addStretch();
+    for(bool fold: {true, false})
+    {
+      auto b = new QPushButton(fold ? QStringLiteral("Collapse All") : QStringLiteral("Expand All"));
+      QFont f = b->font();
+      f.setPointSizeF(f.pointSizeF() * 0.85);
+      b->setFont(f);
+      connect(b, &QPushButton::clicked, formWidget, [formWidget, fold] {
+        for(auto section: formWidget->findChildren<Section *>())
+          if(!fold || section->isOn())
+            section->setFolded(fold);
+      });
+      row->addWidget(b);
+    }
+    column->addLayout(row);
+  }
+
+  auto form = newSection(QStringLiteral("Names"), false, QStringLiteral("Names"));
 
   fLongName = addTextField(form, QStringLiteral("Plugin Name (Long)"), limits::longName,
                            QStringLiteral("Shown in the device palette, the Create menu and the Shop. Use the form "
@@ -157,6 +191,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
                             &fShortCounter);
   auto generateId = new QPushButton(QStringLiteral("Generate"));
   generateId->setToolTip(QStringLiteral("com.<manufacturer>.<short name>"));
+  form = newSection(QStringLiteral("Product"), false, QStringLiteral("Product"));
   fProductId = addTextField(form, QStringLiteral("Product identifier"), 0,
                             QStringLiteral("Unique, in reverse domain notation (e.g. se.propellerheads.SimpleInstrument). "
                                            "Filled in from the manufacturer and short name until you type your own. "
@@ -171,6 +206,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   connect(fProductId, &QLineEdit::textEdited, this, [this](const QString &t) { fProductIdEdited = !t.isEmpty(); });
   fProductId->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z0-9._]*")), fProductId));
 
+  form = newSection(QStringLiteral("Device"), false, QStringLiteral("Device"));
   fType = new QComboBox;
   for(auto t: allDeviceTypes())
     fType->addItem(displayName(t), toString(t));
@@ -183,12 +219,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     fSize->addItem(QStringLiteral("%1U").arg(u), u);
   form->addRow(QStringLiteral("Device Size"), withDesc(fSize, QStringLiteral("Height of the device in rack units.")));
 
-  fLabelJacks = new QCheckBox(QStringLiteral("Label the back panel jacks"));
-  fLabelJacks->setChecked(QSettings().value(QStringLiteral("labelJacks"), true).toBool());
-  form->addRow(withDesc(fLabelJacks, QStringLiteral("Puts AUDIO IN / AUDIO OUT and L / R labels next to the jacks the template "
-                                                  "adds, and gives them names in Reason (Main Out Left…) instead of TBD. "
-                                                  "Off: the same files as the Rack Extension web form.")));
-  connect(fLabelJacks, &QCheckBox::toggled, this, [this](bool on) {
+  // an on/off section, like Button Designer's
+  form = newSection(QStringLiteral("Label the Back Panel Jacks"), true, QStringLiteral("LabelJacks"), &fJackSection);
+  fLabelJacks = fJackSection->toggle();
+  fLabelJacks->setObjectName(QStringLiteral("labelJacks"));
+  fJackSection->setOn(QSettings().value(QStringLiteral("labelJacks"), true).toBool());
+  form->addRow(descLabel(QStringLiteral("Puts AUDIO IN / AUDIO OUT and L / R labels next to the jacks the template "
+                                        "adds, and gives them names in Reason (Main Out Left…) instead of TBD. "
+                                        "Off: the same files as the Rack Extension web form.")));
+  connect(fJackSection, &Section::switched, this, [this](bool on) {
     QSettings().setValue(QStringLiteral("labelJacks"), on);
     refresh();
   });
@@ -196,7 +235,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   fErrors = new QLabel;
   fErrors->setWordWrap(true);
   fErrors->setStyleSheet(QStringLiteral("color: #c0392b;"));
-  form->addRow(fErrors);
+  column->addWidget(fErrors);
 
   // writing the project folder is the main action; a zip (like the web form) is the alternative
   fSaveFolder = new QPushButton(QStringLiteral("Generate Project…"));
@@ -209,7 +248,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   buttons->addWidget(fSaveFolder, 0, 0, 1, 2);
   buttons->addWidget(fPreview, 1, 0);
   buttons->addWidget(fSaveZip, 1, 1);
-  form->addRow(buttons);
+  column->addLayout(buttons);
+  column->addStretch();
 
   // preview
   fPreviewTabs = new QTabWidget;
@@ -694,8 +734,7 @@ void MainWindow::newProject()
   fOverview.clear();
   fTemplatePositions.clear();
   {
-    QSignalBlocker block(fLabelJacks);
-    fLabelJacks->setChecked(QSettings().value(QStringLiteral("labelJacks"), true).toBool());
+    fJackSection->setOn(QSettings().value(QStringLiteral("labelJacks"), true).toBool());
   }
   fProductIdEdited = false;
   fUndo->clear();
@@ -742,8 +781,7 @@ bool MainWindow::openProjectFolder(const QString &folder)
   fTemplatePositions = p->info.templatePositions;
   {
     // projects made before keep their files: labels only when they had them
-    QSignalBlocker block(fLabelJacks);
-    fLabelJacks->setChecked(p->info.labelJacks);
+    fJackSection->setOn(p->info.labelJacks);
   }
   fProjectFolder = QFileInfo(folder).absoluteFilePath();
   fProjectHashes = p->hashes;

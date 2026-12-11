@@ -17,6 +17,7 @@ class QComboBox;
 class QTabWidget;
 class QDoubleSpinBox;
 class QGroupBox;
+class Section;
 class QFormLayout;
 class QGraphicsLineItem;
 class QGraphicsPixmapItem;
@@ -192,7 +193,7 @@ private:
   QPushButton *fAddLabel{};
   QPushButton *fAddDisplay{};
   QCheckBox *fAutoLabel{};
-  QGroupBox *fGroupElement{}, *fGroupGeometry{}, *fGroupImage{}, *fGroupValue{}, *fGroupWidget{}, *fGroupText{},
+  Section *fGroupElement{}, *fGroupGeometry{}, *fGroupImage{}, *fGroupValue{}, *fGroupWidget{}, *fGroupText{},
     *fGroupAdd{}, *fGroupProblems{};
   QFormLayout *fValueForm{};
   QFormLayout *fWidgetForm{};
@@ -214,7 +215,7 @@ private:
   QSpinBox *fInset1{}, *fInset2{}, *fHandleSize{};
   QComboBox *fBlend{};
   void updateSettings(const Element *e);
-  void showSection(QGroupBox *box, bool on);
+  void showSection(Section *box, bool on);
   QTabWidget *fTabs{};
   bool fUpdating = false;
 };

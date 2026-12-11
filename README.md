@@ -61,6 +61,13 @@ RE Create quits (and at the next start if it crashed). It uses the project's pro
 replaces your own development build of the same device in Recon. Recon loads `info.lua` at startup: restart it
 after changing the names, type or size.
 
+## Look
+
+RE Create uses the same styling as Button Designer (InterState-666/button-designer): the native look (light or dark,
+following the system) with larger check boxes and radio buttons, settings in rounded section cards that fold with their
+chevron (remembered), on/off sections with a switch and a green accent, right-aligned labels in the Element panel, and a
+dark panel view. `src/Section.*` and `src/BigIndicatorStyle.h` come from Button Designer.
+
 ## Panel editor
 
 The window is laid out around the editor: the panel in the middle, the selected element under it, the device form

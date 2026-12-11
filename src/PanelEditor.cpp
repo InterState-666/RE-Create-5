@@ -1,6 +1,7 @@
 #include "PanelEditor.h"
 #include "Generator.h"
 #include "MediaLibraryWidget.h"
+#include "Section.h"
 
 #include <QCheckBox>
 #include <QDialog>
@@ -292,7 +293,7 @@ PanelView::PanelView(QGraphicsScene *scene, PanelEditor *editor) : QGraphicsView
   setAcceptDrops(true);
   setDragMode(QGraphicsView::RubberBandDrag);
   setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-  setBackgroundBrush(palette().window());
+  setBackgroundBrush(QColor(0x3a, 0x3a, 0x3e));  // Button Designer's preview background
   setAlignment(Qt::AlignCenter);
   setFocusPolicy(Qt::StrongFocus);
 }
@@ -512,19 +513,28 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   fTabs = new QTabWidget;
   fTabs->setDocumentMode(true);
   columns->addWidget(fTabs, 1);
-  auto section = [this, left](const QString &title, QGroupBox **box) {
+  // settings in Button Designer's section cards (rounded, with a title bar)
+  auto section = [this, left](const QString &title, Section **box) {
     const bool inTab = title != QStringLiteral("Element") && title != QStringLiteral("Problems");
-    *box = new QGroupBox(inTab ? QString() : title);
-    auto f = new QFormLayout(*box);
+    QString plain = title;
+    plain.replace(QStringLiteral("&&"), QStringLiteral("&"));
+    *box = new Section(plain, false, inTab ? QString() : QStringLiteral("PanelEditor/") + plain);
+    auto f = new QFormLayout((*box)->body());
     f->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-    f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    f->setContentsMargins(8, 6, 8, 6);
-    f->setVerticalSpacing(4);
+    f->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    f->setContentsMargins(12, 8, 12, 10);
+    f->setVerticalSpacing(5);
     if(inTab)
     {
-      (*box)->setFlat(true);
+      // one card per tab, always open
+      (*box)->setFoldable(false);
+      auto holder = new QWidget;
+      auto hv = new QVBoxLayout(holder);
+      hv->setContentsMargins(4, 6, 4, 4);
+      hv->addWidget(*box);
+      hv->addStretch();
       auto page = new QScrollArea;
-      page->setWidget(*box);
+      page->setWidget(holder);
       page->setWidgetResizable(true);
       page->setFrameShape(QFrame::NoFrame);
       fTabs->addTab(page, title);
@@ -1584,7 +1594,7 @@ void PanelEditor::showPreview()
   auto area = new QScrollArea;
   area->setWidgetResizable(true);
   area->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
-  area->setStyleSheet(QStringLiteral("QScrollArea { background: #2b2b2b; }"));
+  area->setStyleSheet(QStringLiteral("QScrollArea { background: #3a3a3e; }"));
   v->addWidget(area, 1);
 
   auto fillPanels = [this, panels] {
@@ -1626,7 +1636,7 @@ void PanelEditor::showPreview()
     const qreal dpr = dialog->devicePixelRatioF();
     auto content = new QWidget;
     content->setObjectName(QStringLiteral("previewContent"));
-    content->setStyleSheet(QStringLiteral("background: #2b2b2b; color: #ddd;"));
+    content->setStyleSheet(QStringLiteral("background: #3a3a3e; color: #ddd;"));
     auto cv = new QVBoxLayout(content);
     cv->setSpacing(6);
     for(auto p: shown)
@@ -1733,7 +1743,7 @@ void PanelEditor::updateProperties()
   fUpdating = false;
 }
 
-void PanelEditor::showSection(QGroupBox *box, bool on)
+void PanelEditor::showSection(Section *box, bool on)
 {
   if(auto page = qobject_cast<QWidget *>(box->property("tabPage").value<QObject *>()))
     fTabs->setTabVisible(fTabs->indexOf(page), on);

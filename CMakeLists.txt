@@ -51,6 +51,7 @@ qt_add_executable(RECreate MACOSX_BUNDLE
   src/MainWindow.h src/MainWindow.cpp
   src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp
   src/PanelEditor.h src/PanelEditor.cpp
+  src/Section.h src/Section.cpp src/BigIndicatorStyle.h
   src/BuildSheetWidget.h src/BuildSheetWidget.cpp
   src/ReconPreview.h src/ReconPreview.cpp
   resources/icon.qrc
@@ -74,7 +75,7 @@ target_compile_definitions(test_generator PRIVATE RECREATE_FIXTURES_DIR="${CMAKE
 add_test(NAME test_generator COMMAND test_generator)
 
 # the Element panel, driven like a user does
-qt_add_executable(test_editor tests/test_editor.cpp src/PanelEditor.h src/PanelEditor.cpp
+qt_add_executable(test_editor tests/test_editor.cpp src/PanelEditor.h src/PanelEditor.cpp src/Section.h src/Section.cpp
                   src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp)
 target_link_libraries(test_editor PRIVATE recreate_core Qt6::Widgets Qt6::Test)
 add_test(NAME test_editor COMMAND test_editor)
