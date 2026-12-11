@@ -1,4 +1,4 @@
-// Preview in Recon: builds a temporary copy of the project with re-cmake (configure.py, then re.sh install, which
+// Preview in Recon: builds a temporary copy of the project with re-cmake (cmake, then re.sh install, which
 // installs the plugin where Recon loads development Rack Extensions) and opens Recon. The temporary copy and the
 // installed plugin are removed when the project is saved or the app quits.
 #pragma once
@@ -17,15 +17,28 @@ namespace recreate {
 
 struct ReconSettings
 {
-  QString sdkRoot;    // RE SDK (the SDK folder, as for configure.py -p)
-  QString reconApp;   // Recon application (macOS: the .app)
-  QString python;     // python3
+  QString sdkRoot;       // RE SDK (the SDK folder, as for configure.py -p)
+  QString renderRoot;    // RE2DRender folder (empty: re-cmake's default, next to the SDK)
+  QString reconApp;      // Recon application (macOS: the .app)
 
+  // The saved paths, or found ones: one built into RE Create, the usual places, folders next to the SDK
   static ReconSettings load();
   void save() const;
   // Default SDK location used by configure.py, and the newest Recon in /Applications
   static QString defaultSdkRoot();
   static QString findRecon();
+
+  // A copy built into RE Create (cmake -DRECREATE_EMBED_SDK / -DRECREATE_EMBED_RE2DRENDER), or empty
+  static QString embeddedSdk();
+  static QString embeddedRender();
+  // The SDK folder in or under path (path itself, path/SDK, path/JukeboxSDK_*/SDK...), or empty
+  static QString sdkIn(const QString &path);
+  // The RE2DRender folder in or under path (holding RE2DRender.app / RE2DRender.exe), or empty
+  static QString renderIn(const QString &path);
+  static QString findSdk(const QString &saved = QString());
+  static QString findRender(const QString &saved, const QString &sdk);
+  // cmake (apps started from the Finder do not get the shell's PATH)
+  static QString findCmake();
 };
 
 class ReconPreview : public QObject
@@ -83,7 +96,7 @@ private:
   QList<GeneratedFile> fFiles;
   QLineEdit *fSdk{};
   QLineEdit *fRecon{};
-  QLineEdit *fPython{};
+  QLineEdit *fRender{};
   QPlainTextEdit *fLog{};
   QLabel *fStatus{};
   QPushButton *fBuild{};

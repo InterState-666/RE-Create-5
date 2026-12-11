@@ -2,6 +2,7 @@
 // problems are marked on their field).
 #include "Generator.h"
 #include "PanelEditor.h"
+#include "ReconPreview.h"
 #include "MediaLibraryWidget.h"
 
 #include <QApplication>
@@ -755,6 +756,30 @@ private slots:
     QVERIFY(view.setRoot(b));
     QCOMPARE(view.rootPath(), b);
     QCOMPARE(view.findChild<QListWidget *>()->count(), 1);
+  }
+
+  // the SDK and RE2DRender are found from a folder above them, laid out as the SDK download is
+  void findSdk()
+  {
+    QTemporaryDir tmp;
+    const QString reason = tmp.filePath(QStringLiteral("SDK/Reason"));
+    for(const auto &d: {QStringLiteral("API"), QStringLiteral("Tools/Build"), QStringLiteral("RE2DRender-2.1.0b28-Mac"),
+                        QStringLiteral("Examples")})
+      QVERIFY(QDir().mkpath(reason + u'/' + d));
+    QFile exe(reason + QStringLiteral("/RE2DRender-2.1.0b28-Mac/RE2DRender"));
+    QVERIFY(exe.open(QIODevice::WriteOnly));
+    exe.close();
+    QCOMPARE(ReconSettings::sdkIn(reason), reason);
+    QCOMPARE(ReconSettings::sdkIn(tmp.filePath(QStringLiteral("SDK"))), reason);  // one folder up
+    QCOMPARE(ReconSettings::sdkIn(tmp.filePath(QStringLiteral("nope"))), QString());
+    QCOMPARE(ReconSettings::findSdk(reason), reason);
+    QCOMPARE(ReconSettings::findRender(QString(), reason), reason + QStringLiteral("/RE2DRender-2.1.0b28-Mac"));
+    // the usual layout: JukeboxSDK_5.0.0/SDK
+    const QString shared = tmp.filePath(QStringLiteral("ReasonStudios"));
+    QVERIFY(QDir().mkpath(shared + QStringLiteral("/JukeboxSDK_5.0.0/SDK/API")));
+    QVERIFY(QDir().mkpath(shared + QStringLiteral("/JukeboxSDK_5.0.0/SDK/Tools")));
+    QCOMPARE(ReconSettings::sdkIn(shared), shared + QStringLiteral("/JukeboxSDK_5.0.0/SDK"));
+    QVERIFY(!ReconSettings::findCmake().isEmpty());
   }
 };
 

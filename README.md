@@ -51,10 +51,19 @@ so a project without elements is still byte-identical to the web form.
 ## Preview in Recon
 
 **Preview in Recon…** (⌘R) writes a temporary copy of the project (in the temporary folder, under
-`recreate-recon-preview`), runs `configure.py -p <RE SDK>` the first time, then `build/re.sh -Z install`, which
-builds the plugin and installs it where Recon loads development Rack Extensions, and opens Recon. The dialog shows
-the build log and remembers the SDK, Recon and Python paths (SDK default:
-`/Users/Shared/ReasonStudios/JukeboxSDK_5.0.0/SDK`, Recon: the newest `/Applications/*Recon*.app`).
+`recreate-recon-preview`), runs cmake on it as `configure.py` does (no Python needed), then `build/re.sh -Z install`,
+which builds the plugin and installs it where Recon loads development Rack Extensions, and opens Recon. The dialog shows
+the build log and remembers the SDK, RE2DRender and Recon paths.
+
+The SDK is found by itself: the saved folder (or any folder above it), a copy built into RE Create (below),
+`/Users/Shared/ReasonStudios/JukeboxSDK_5.0.0/SDK`, or on another disk a few folders down (e.g.
+`/Volumes/<disk>/SDK/Reason`). RE2DRender is found in or next to the SDK folder (e.g. `RE2DRender-2.1.0b28-Mac`).
+cmake is looked for in the PATH, `/opt/homebrew/bin`, `/usr/local/bin` and CMake.app.
+
+**Building the SDK into RE Create** (your own copy only: the RE SDK licence does not allow giving the SDK to others, so
+never distribute such a build): configure with `-DRECREATE_EMBED_SDK=<SDK folder>` (and
+`-DRECREATE_EMBED_RE2DRENDER=<folder>` when RE2DRender is not in the SDK folder). The build copies it into the app
+(`Contents/Resources/SDK`, without Examples, Documentation and RE2DPreview; about 1.4 GB, mostly the SDK's LLVM).
 
 The temporary copy is removed, and its plugin uninstalled with `re.sh uninstall`, when the project is saved or
 RE Create quits (and at the next start if it crashed). It uses the project's product identifier, so until then it

@@ -58,6 +58,42 @@ qt_add_executable(RECreate MACOSX_BUNDLE
   "${RECREATE_ICNS}"
 )
 target_link_libraries(RECreate PRIVATE recreate_core Qt6::Widgets)
+
+# Optional, for your own copy of RE Create: the RE SDK (and the RE2DRender in it) built into the app, so Preview in
+# Recon needs nothing else. The SDK licence does not allow giving it to others: never distribute a build made with this.
+# Examples, Documentation and RE2DPreview are left out.
+set(RECREATE_EMBED_SDK "" CACHE PATH "RE SDK folder (with API and Tools) to build into the app, for your own use only")
+set(RECREATE_EMBED_RE2DRENDER "" CACHE PATH "RE2DRender folder to build into the app, when it is not in the SDK folder")
+if(APPLE)
+  set(RECREATE_RESOURCES "$<TARGET_BUNDLE_CONTENT_DIR:RECreate>/Resources")
+else()
+  set(RECREATE_RESOURCES "$<TARGET_FILE_DIR:RECreate>")
+endif()
+find_program(RECREATE_RSYNC rsync)
+foreach(embed SDK RE2DRENDER)
+  if(RECREATE_EMBED_${embed})
+    if(embed STREQUAL "SDK")
+      set(dest "SDK")
+    else()
+      set(dest "RE2DRender")
+    endif()
+    if(NOT IS_DIRECTORY "${RECREATE_EMBED_${embed}}")
+      message(FATAL_ERROR "RECREATE_EMBED_${embed}: ${RECREATE_EMBED_${embed}} is not a folder")
+    endif()
+    message(STATUS "RE Create: building ${RECREATE_EMBED_${embed}} into the app (${dest}), for your own use only")
+    if(RECREATE_RSYNC)
+      # only what changed is copied
+      add_custom_command(TARGET RECreate POST_BUILD
+        COMMAND "${RECREATE_RSYNC}" -a --delete --exclude Examples --exclude Documentation --exclude "RE2DPreview*"
+                "${RECREATE_EMBED_${embed}}/" "${RECREATE_RESOURCES}/${dest}/"
+        VERBATIM)
+    else()
+      add_custom_command(TARGET RECreate POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${RECREATE_EMBED_${embed}}" "${RECREATE_RESOURCES}/${dest}"
+        VERBATIM)
+    endif()
+  endif()
+endforeach()
 target_compile_definitions(RECreate PRIVATE RECREATE_VERSION="${PROJECT_VERSION}")
 set_target_properties(RECreate PROPERTIES
   OUTPUT_NAME "RE Create"
@@ -76,6 +112,7 @@ add_test(NAME test_generator COMMAND test_generator)
 
 # the Element panel, driven like a user does
 qt_add_executable(test_editor tests/test_editor.cpp src/PanelEditor.h src/PanelEditor.cpp src/Section.h src/Section.cpp
+                  src/ReconPreview.h src/ReconPreview.cpp
                   src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp)
 target_link_libraries(test_editor PRIVATE recreate_core Qt6::Widgets Qt6::Test)
 add_test(NAME test_editor COMMAND test_editor)
