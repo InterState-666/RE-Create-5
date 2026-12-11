@@ -68,6 +68,12 @@ following the system) with larger check boxes and radio buttons, settings in rou
 chevron (remembered), on/off sections with a switch and a green accent, right-aligned labels in the Element panel, and a
 dark panel view. `src/Section.*` and `src/BigIndicatorStyle.h` come from Button Designer.
 
+## Media Library folder
+
+The library is RE Edit's (`~/Library/Application Support/RE Edit/Media Library`) unless you choose another folder with
+**Folder > Choose Library Folder…** in the Media Library (for example after moving it to another disk); RE Create
+remembers it, and **Use RE Edit's Library** goes back.
+
 ## Panel editor
 
 The window is laid out around the editor: the panel in the middle, the selected element under it, the device form

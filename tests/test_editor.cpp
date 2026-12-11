@@ -726,6 +726,36 @@ private slots:
     QCOMPARE(fElements[i].y + fElements[i].height, r2.y() + r2.height());
     QCOMPARE(fElements[i].width, r2.width());
   }
+
+  // a library moved elsewhere (another disk): the view switches to it
+  void libraryFolder()
+  {
+    QTemporaryDir tmp;
+    const QString a = tmp.filePath(QStringLiteral("a")), b = tmp.filePath(QStringLiteral("b")), src = tmp.filePath(QStringLiteral("src"));
+    QVERIFY(QDir().mkpath(src));
+    QImage img(40, 40, QImage::Format_ARGB32);
+    img.fill(Qt::green);
+    QVERIFY(img.save(src + QStringLiteral("/Lamp.png")));
+    {
+      MediaLibraryWidget filler(nullptr, b);
+      QTimer answer;
+      connect(&answer, &QTimer::timeout, this, [] {
+        if(auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        {
+          auto yes = box->button(QMessageBox::Yes);
+          (yes ? yes : box->button(QMessageBox::Ok))->click();
+        }
+      });
+      answer.start(20);
+      filler.importFrom(src);
+      QTRY_COMPARE_WITH_TIMEOUT(filler.lastImported().size(), 1, 10000);
+    }
+    MediaLibraryWidget view(nullptr, a);
+    QCOMPARE(view.findChild<QListWidget *>()->count(), 0);
+    QVERIFY(view.setRoot(b));
+    QCOMPARE(view.rootPath(), b);
+    QCOMPARE(view.findChild<QListWidget *>()->count(), 1);
+  }
 };
 
 int main(int argc, char **argv)

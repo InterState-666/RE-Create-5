@@ -30,6 +30,7 @@
 #include <QProcess>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QToolButton>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QTimer>
@@ -135,7 +136,8 @@ private:
 
 MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
   : QWidget(parent),
-    fLibrary(std::make_unique<media::Library>(root.isEmpty() ? media::Library::defaultRoot() : toPath(root)))
+    fLibrary(std::make_unique<media::Library>(toPath(root.isEmpty() ? savedRootPath() : root))),
+    fFollowsSaved(root.isEmpty())
 {
   qRegisterMetaType<LibraryImage>();
 
@@ -153,8 +155,19 @@ MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
     fCategory->addItem(QString::fromLatin1(media::toString(c)), int(c));
   fImport = new QPushButton(QStringLiteral("Import…"));
   fImport->setToolTip(QStringLiteral("Copies the PNG images of a folder into the library (the originals are not moved)"));
+  fLocation = new QPushButton(QStringLiteral("Folder"));
+  fLocation->setToolTip(QStringLiteral("Where the library is (RE Edit's library by default)"));
+  {
+    auto m = new QMenu(fLocation);
+    m->addAction(QStringLiteral("Choose Library Folder…"), this, &MediaLibraryWidget::chooseRoot);
+    m->addAction(QStringLiteral("Use RE Edit's Library"), this, &MediaLibraryWidget::useDefaultRoot);
+    m->addSeparator();
+    m->addAction(QStringLiteral("Show Library Folder"), this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(rootPath())); });
+    fLocation->setMenu(m);
+  }
   bar->addWidget(fCategory, 1);
   bar->addWidget(fImport);
+  bar->addWidget(fLocation);
   v->addLayout(bar);
 
   // thumbnails on top, details of the selected image below (fits a narrow side panel)
@@ -195,13 +208,17 @@ MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
     ev->addStretch();
     auto label = new QLabel(QStringLiteral("<b>The media library is empty</b><br><br>Import a folder of PNG images "
                                            "(knobs, buttons, faders, sockets, panels…), for example the RE2D stock "
-                                           "graphics. They are copied into the library shared with RE Edit."));
+                                           "graphics. They are copied into the library shared with RE Edit.<br><br>"
+                                           "Moved your library? Choose its folder."));
     label->setWordWrap(true);
     label->setAlignment(Qt::AlignCenter);
     auto importButton = new QPushButton(QStringLiteral("Import Folder…"));
     connect(importButton, &QPushButton::clicked, this, &MediaLibraryWidget::importFolder);
     ev->addWidget(label);
     ev->addWidget(importButton, 0, Qt::AlignHCenter);
+    auto chooseButton = new QPushButton(QStringLiteral("Choose Library Folder…"));
+    connect(chooseButton, &QPushButton::clicked, this, &MediaLibraryWidget::chooseRoot);
+    ev->addWidget(chooseButton, 0, Qt::AlignHCenter);
     ev->addStretch();
   }
   fPages = new QStackedWidget;
@@ -296,6 +313,54 @@ MediaLibraryWidget::~MediaLibraryWidget()
 }
 
 QString MediaLibraryWidget::rootPath() const { return qs(fLibrary->root()); }
+
+QString MediaLibraryWidget::savedRootPath()
+{
+  const QString saved = QSettings().value(QStringLiteral("library/root")).toString();
+  return saved.isEmpty() ? qs(media::Library::defaultRoot()) : saved;
+}
+
+bool MediaLibraryWidget::setRoot(const QString &root)
+{
+  if(fLibrary->taskState() != media::Library::TaskState::kIdle)
+    return false;  // never during an import
+  if(QDir(root) == QDir(rootPath()))
+    return true;
+  if(!fWatcher->files().isEmpty())
+    fWatcher->removePaths(fWatcher->files());
+  if(!fWatcher->directories().isEmpty())
+    fWatcher->removePaths(fWatcher->directories());
+  fLibrary = std::make_unique<media::Library>(toPath(root));
+  fGrid->clear();
+  reload();
+  return true;
+}
+
+void MediaLibraryWidget::chooseRoot()
+{
+  const QString folder = QFileDialog::getExistingDirectory(this, QStringLiteral("Choose the Media Library Folder"), rootPath());
+  if(folder.isEmpty())
+    return;
+  // a library folder has a library.json; any other folder becomes a new, empty library
+  if(!QFileInfo::exists(QDir(folder).filePath(QStringLiteral("library.json"))) &&
+     QMessageBox::question(this, QStringLiteral("Media Library"),
+                           QStringLiteral("%1 has no library (no library.json). Use it for a new, empty library?").arg(folder)) !=
+       QMessageBox::Yes)
+    return;
+  QSettings().setValue(QStringLiteral("library/root"), folder);
+  for(const auto &view: instances())
+    if(view && (view == this || view->fFollowsSaved))
+      view->setRoot(folder);
+}
+
+void MediaLibraryWidget::useDefaultRoot()
+{
+  QSettings().remove(QStringLiteral("library/root"));
+  const QString root = qs(media::Library::defaultRoot());
+  for(const auto &view: instances())
+    if(view && (view == this || view->fFollowsSaved))
+      view->setRoot(root);
+}
 
 void MediaLibraryWidget::reload()
 {

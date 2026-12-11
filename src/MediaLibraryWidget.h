@@ -22,6 +22,7 @@ class QSlider;
 class QStackedWidget;
 class QPushButton;
 class QTimer;
+class QToolButton;
 
 namespace recreate {
 
@@ -49,6 +50,15 @@ public:
 
   // Reloads the index from disk
   void reload();
+
+  // The library folder used when none is given: the one chosen with "Library Folder…" (remembered), else RE Edit's
+  static QString savedRootPath();
+  // Switches this view to another library folder (not remembered; chooseRoot does that for every view)
+  bool setRoot(const QString &root);
+  // Asks for a library folder, remembers it and switches every view that uses the remembered one
+  void chooseRoot();
+  // Back to RE Edit's library folder
+  void useDefaultRoot();
 
   // Scans a folder and imports its PNG images, asking first (what Import Folder… does after its folder dialog)
   void importFrom(const QString &folder);
@@ -94,6 +104,8 @@ private:
   QLineEdit *fSearch{};
   QComboBox *fCategory{};
   QPushButton *fImport{};
+  QPushButton *fLocation{};
+  bool fFollowsSaved = false;  // made without a root: follows the remembered folder
   QListWidget *fGrid{};
   QLabel *fPreview{};
   QLabel *fInfo{};

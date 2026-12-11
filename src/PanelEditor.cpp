@@ -401,10 +401,9 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
     fGrid->setValue(s.value(QStringLiteral("editor/grid"), 5).toInt());
   }
   bar->addWidget(fPanel);
-  fAlign = new QToolButton;
+  fAlign = new QPushButton;
   fAlign->setText(QStringLiteral("Align"));
   fAlign->setToolTip(QStringLiteral("Align the selected elements (a single element aligns to the panel)"));
-  fAlign->setPopupMode(QToolButton::InstantPopup);
   {
     auto m = new QMenu(fAlign);
     const std::pair<const char *, Align> items[] = {
@@ -528,6 +527,7 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
     {
       // one card per tab, always open
       (*box)->setFoldable(false);
+      (*box)->setHeaderVisible(false);  // the tab has the title
       auto holder = new QWidget;
       auto hv = new QVBoxLayout(holder);
       hv->setContentsMargins(4, 6, 4, 4);

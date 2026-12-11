@@ -51,6 +51,8 @@ public:
     void setTitle(const QString& title);
     QString title() const;
     void setFoldable(bool foldable);
+    // a card without its title bar (e.g. the only section of a tab named like it)
+    void setHeaderVisible(bool visible);
 
 signals:
     void switched(bool on);              // the user flipped the switch

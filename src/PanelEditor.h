@@ -164,7 +164,7 @@ private:
   QGraphicsScene *fScene{};
   QGraphicsLineItem *fGuideV{};
   QGraphicsLineItem *fGuideH{};
-  QToolButton *fAlign{};
+  QPushButton *fAlign{};
 
   // properties
   QWidget *fProps{};

@@ -170,6 +170,12 @@ void Section::setFoldable(bool foldable)
         setFolded(false, false);
 }
 
+void Section::setHeaderVisible(bool visible)
+{
+    m_header->setVisible(visible);
+    update();
+}
+
 void Section::setOn(bool on)
 {
     if (!m_switch)
@@ -244,6 +250,8 @@ void Section::paintEvent(QPaintEvent*)
     p.setPen(QPen(mix(window, text, 0.14), 1));
     p.drawPath(card);
 
+    if (m_header->isHidden())
+        return;
     // Title bar: tinted when the section is on.
     const QRectF bar(all.left(), all.top(), all.width(), m_header->height());
     QPainterPath head;
