@@ -135,7 +135,7 @@ QString ReconSettings::findSdk(const QString &saved)
           return sdk;
     return {};
   };
-  for(const auto &volume: QDir(QStringLiteral("/Volumes")).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name)  // not the start-up disk (a link to /))
+  for(const auto &volume: QDir(QStringLiteral("/Volumes")).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name))  // not the start-up disk (a link to /)
     if(const QString sdk = search(QStringLiteral("/Volumes/") + volume, 3); !sdk.isEmpty())
       return sdk;
 #endif
