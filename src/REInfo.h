@@ -1,6 +1,12 @@
 // Form data for a Rack Extension and the rules the re-quickstart 5.0.0 form applies to it.
 #pragma once
 
+#include "Element.h"
+
+#include <QMap>
+#include <QPoint>
+
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -23,6 +29,11 @@ struct REInfo
   QString version = QStringLiteral("1.0.0d1");
   DeviceType type = DeviceType::studio_fx;
   int sizeInU = 1;
+  QList<Element> elements;  // added to the panels (none: same project as the web form)
+  bool labelJacks = false;  // labels next to the template's back panel jacks (and their names in Reason)
+  // where the template's widgets were moved to: "<panel>/<node>" ("back/MainOutLeft") -> top left on the panel
+  QMap<QString, QPoint> templatePositions;
+  QString overview;         // build sheet: what the device does (RECreate.json and BuildSheet.md only)
 };
 
 namespace limits {

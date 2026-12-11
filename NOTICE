@@ -4,6 +4,12 @@ Templates under resources/plugin come from re-quickstart by pongasoft
 (https://codeberg.org/pongasoft/re-quickstart), licensed under the Apache License 2.0.
 The images under resources/plugin/images/BuiltIn are stock images from the Rack Extension SDK
 by Reason Studios, distributed under the Rack Extension SDK License
-(resources/plugin/skeletons/common/RE_License.txt).
+(resources/plugin/skeletons/common/RE_License.txt). The images under resources/elements/images come from the
+Reason Studios RE2D Stock Graphics 1.1, under the same license.
 
 third_party/miniz is miniz by Rich Geldreich and contributors, MIT license (third_party/miniz/LICENSE).
+
+third_party/re-edit holds MediaLibrary.h/.cpp from re-edit by pongasoft (https://codeberg.org/pongasoft/re-edit),
+Apache License 2.0 (third_party/re-edit/LICENSE.txt); tests/re-edit/TestMediaLibrary.cpp is its test.
+third_party/stb is stb by Sean Barrett, public domain / MIT (see the end of each header).
+third_party/nlohmann is nlohmann/json by Niels Lohmann, MIT license (third_party/nlohmann/LICENSE.MIT).

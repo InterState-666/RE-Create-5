@@ -3,8 +3,12 @@
 #include "Generator.h"
 
 #include <QMainWindow>
+#include <QMap>
 #include <memory>
 
+class QAbstractButton;
+class Section;
+class QCheckBox;
 class QComboBox;
 class QScrollArea;
 class QFormLayout;
@@ -14,8 +18,15 @@ class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
 class QTabWidget;
+class QDockWidget;
+class QUndoStack;
 
 namespace recreate {
+
+class BuildSheetWidget;
+class MediaLibraryWidget;
+class PanelEditor;
+class ReconPreview;
 
 class MainWindow : public QMainWindow
 {
@@ -25,23 +36,43 @@ public:
   ~MainWindow() override;
 
   REInfo currentInfo() const;
+  // Opens a generated project folder (also from the command line)
+  bool open(const QString &folder) { return openProjectFolder(folder); }
+
   // Types a sample device into the form (used for screenshots)
   void fillSample();
 
+  // Elements on the panels (setElements does not record an undo step)
+  QList<Element> elements() const { return fElements; }
+  void setElements(const QList<Element> &elements);
+  // Build sheet overview (setOverview does not record an undo step)
+  QString overview() const { return fOverview; }
+  void setOverview(const QString &overview);
+  // Where the template's widgets were moved (setLayout does not record an undo step)
+  QMap<QString, QPoint> templatePositions() const { return fTemplatePositions; }
+  void setLayout(const QList<Element> &elements, const QMap<QString, QPoint> &positions);
+
 protected:
-  bool eventFilter(QObject *watched, QEvent *event) override;
+  void closeEvent(QCloseEvent *event) override;
 
 private:
-  void updatePanelPixmap();
+  void previewInRecon();
+  void onElementsChanged(const QList<Element> &elements, const QString &description, int mergeId);
   QLineEdit *addTextField(QFormLayout *form, const QString &label, int maxLength, const QString &desc,
-                          QLabel **counter);
+                          QLabel **counter, QWidget *extra = nullptr);
+  void updateProductId();
   void onLongNameEdited(const QString &text);
   void onManufacturerEdited(const QString &text);
   void refresh();
-  void showPanel(int index);
   void showFile(int row);
   void saveZip();
   void saveFolder();
+  void exportBuildSheet();
+  void onNotesEdited(const QString &element, const QString &notes);
+  void newProject();
+  void openProject();
+  bool openProjectFolder(const QString &folder);
+  void updateTitle();
   void loadSettings();
   void saveSettings() const;
 
@@ -55,16 +86,32 @@ private:
   QLabel *fShortCounter{};
   QComboBox *fType{};
   QComboBox *fSize{};
+  QAbstractButton *fLabelJacks{};  // the switch of fJackSection
+  ::Section *fJackSection{};
   QLabel *fErrors{};
   QPushButton *fSaveZip{};
   QPushButton *fSaveFolder{};
+  QPushButton *fPreview{};
+  ReconPreview *fRecon{};
 
   QTabWidget *fPreviewTabs{};
-  QComboBox *fPanel{};
-  QLabel *fPanelImage{};
-  QScrollArea *fPanelScroll{};
-  QImage fPanelPreview;
+  PanelEditor *fEditor{};
+  BuildSheetWidget *fBuildSheet{};
+  QString fOverview;
+  QMap<QString, QPoint> fTemplatePositions;
+  QUndoStack *fUndo{};
+  QList<Element> fElements;
+  bool fProductIdEdited = false;
+
+  // project being edited (empty: new project)
+  QString fProjectFolder;
+  QString fVersion = QStringLiteral("1.0.0d1");
+  QMap<QString, QString> fProjectHashes;  // files as last generated
   QListWidget *fFileList{};
+  QDockWidget *fLibraryDock{};
+  QDockWidget *fDeviceDock{};
+  QDockWidget *fElementDock{};
+  MediaLibraryWidget *fLibrary{};
   QPlainTextEdit *fFileView{};
 
   std::unique_ptr<Generator> fGenerator;
