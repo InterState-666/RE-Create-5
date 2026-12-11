@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QMap>
 #include <QPoint>
+#include <QSet>
 #include <QImage>
 #include <QWidget>
 #include <optional>
@@ -125,6 +126,18 @@ private:
   Element labelFor(const Element &e, const QList<Element> &existing);
   Element displayFor(const Element &e, const QList<Element> &existing);
   void addCompanion(bool display);
+
+  // No overlaps: controls (knobs, buttons, sliders, sockets, displays, labels) and the template's widgets keep apart;
+  // backgrounds and decals may sit under them
+  static bool blocksOthers(ElementType t);
+  bool noOverlap() const;
+  // rectangles of what elements must not overlap on the panel (skip: item indexes, as itemRect)
+  QList<QRect> obstacles(Panel panel, const QList<Element> &elements, const QMap<QString, QPoint> &positions,
+                         const QSet<int> &skip);
+  // r itself when it overlaps nothing, else the nearest free place on the panel (r if there is none)
+  QPoint freeSpot(QRect r, QSize panel, const QList<QRect> &obstacles) const;
+  // moves the last element of the list to a free place (when it blocks others and No overlaps is on)
+  void placeFree(QList<Element> &elements);
   void updateLabelColumn(const Element *e);
 
   void rebuildScene();
@@ -153,6 +166,7 @@ private:
 
   QComboBox *fPanel{};
   QComboBox *fZoom{};
+  QCheckBox *fNoOverlap{};
   QToolButton *fZoomIn{};
   QToolButton *fZoomOut{};
   QPushButton *fPreview{};

@@ -440,6 +440,14 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   fAutoLabel->setChecked(QSettings().value(QStringLiteral("editor/autoLabel"), true).toBool());
   connect(fAutoLabel, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("editor/autoLabel"), on); });
   bar->addWidget(fAutoLabel);
+  fNoOverlap = new QCheckBox(QStringLiteral("No overlaps"));
+  fNoOverlap->setObjectName(QStringLiteral("noOverlap"));
+  fNoOverlap->setToolTip(QStringLiteral("Knobs, buttons, sliders, sockets, displays and labels never overlap each other or the "
+                                        "template's jacks: one placed or dropped on another moves to the nearest free place. "
+                                        "Backgrounds and decals can go under them."));
+  fNoOverlap->setChecked(QSettings().value(QStringLiteral("editor/noOverlap"), true).toBool());
+  connect(fNoOverlap, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("editor/noOverlap"), on); });
+  bar->addWidget(fNoOverlap);
   bar->addWidget(fSnap);
   bar->addWidget(fGrid);
   bar->addSpacing(8);
@@ -1020,6 +1028,10 @@ void PanelEditor::selectElement(const QString &name)
   const int i = selectedIndex();
   if(i >= 0 && fElements[i].panel != currentPanel())
     setCurrentPanel(fElements[i].panel);
+  {
+    QSignalBlocker block(fScene);
+    fScene->clearSelection();  // only this one
+  }
   rebuildScene();
 }
 
@@ -1429,14 +1441,97 @@ Element PanelEditor::displayFor(const Element &e, const QList<Element> &existing
   return d;
 }
 
+bool PanelEditor::blocksOthers(ElementType t) { return t != ElementType::background && t != ElementType::decal; }
+
+bool PanelEditor::noOverlap() const { return fNoOverlap && fNoOverlap->isChecked(); }
+
+QList<QRect> PanelEditor::obstacles(Panel panel, const QList<Element> &elements, const QMap<QString, QPoint> &positions,
+                                    const QSet<int> &skip)
+{
+  QList<QRect> list;
+  for(int i = 0; i < elements.size(); i++)
+    if(elements[i].panel == panel && blocksOthers(elements[i].type) && !skip.contains(i))
+      list << itemRect(i, elements, positions);
+  if(fGenerator)
+  {
+    const auto widgets = fGenerator->templateWidgets(panel);
+    for(int t = 0; t < widgets.size(); t++)
+    {
+      // the template widgets of the shown panel are items -1, -2...
+      if(panel == currentPanel() && skip.contains(-t - 1))
+        continue;
+      list << QRect(positions.value(widgets[t].id, widgets[t].pos), widgets[t].image.size());
+    }
+  }
+  return list;
+}
+
+QPoint PanelEditor::freeSpot(QRect r, QSize panel, const QList<QRect> &obstacles) const
+{
+  auto fits = [&](QRect c) {
+    for(const auto &o: obstacles)
+      if(c.intersects(o))
+        return false;
+    return true;
+  };
+  if(fits(r))
+    return r.topLeft();
+  // rings of growing distance around r, in grid steps (at least 10 px); the nearest free place of the first ring with one
+  const int step = std::max(10, gridSize());
+  const int maxX = std::max(0, panel.width() - r.width()), maxY = std::max(0, panel.height() - r.height());
+  const int rings = std::min(300, std::max(panel.width(), panel.height()) / step + 1);
+  for(int k = 1; k <= rings; k++)
+  {
+    QPoint best;
+    double bestD = -1;
+    auto test = [&](int dx, int dy) {
+      const QPoint p(qBound(0, r.x() + dx * step, maxX), qBound(0, r.y() + dy * step, maxY));
+      const double d = std::hypot(p.x() - r.x(), p.y() - r.y());
+      if((bestD < 0 || d < bestD) && fits(QRect(p, r.size())))
+      {
+        best = p;
+        bestD = d;
+      }
+    };
+    for(int i = -k; i <= k; i++)
+    {
+      test(i, -k);
+      test(i, k);
+      if(i != -k && i != k)
+      {
+        test(-k, i);
+        test(k, i);
+      }
+    }
+    if(bestD >= 0)
+      return best;
+  }
+  return r.topLeft();  // the panel is full
+}
+
+void PanelEditor::placeFree(QList<Element> &elements)
+{
+  if(!noOverlap() || elements.isEmpty() || !fGenerator)
+    return;
+  const int i = elements.size() - 1;
+  Element &e = elements[i];
+  if(!blocksOthers(e.type))
+    return;
+  const QSize panel(fGenerator->width(), fGenerator->height(e.panel));
+  const QPoint p = freeSpot(QRect(QPoint(e.x, e.y), elementSize(e)), panel, obstacles(e.panel, elements, fTemplatePositions, {i}));
+  e.x = p.x();
+  e.y = p.y();
+}
+
 void PanelEditor::addCompanion(bool display)
 {
   const int i = selectedIndex();
   if(i < 0)
     return;
   QList<Element> elements = fElements;
-  const Element c = display ? displayFor(elements[i], elements) : labelFor(elements[i], elements);
-  elements << c;
+  elements << (display ? displayFor(elements[i], elements) : labelFor(elements[i], elements));
+  placeFree(elements);
+  const Element c = elements.last();
   fSelected = c.name;
   apply(elements, display ? QStringLiteral("Add Value Display") : QStringLiteral("Add Label"));
 }
@@ -1989,9 +2084,14 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
   }
   QList<Element> elements = fElements;
   elements << e;
+  placeFree(elements);  // not over another control
+  e = elements.last();
   fSelected = e.name;
   if(fAutoLabel->isChecked() && canHaveLabel(e.type) && e.type != ElementType::readout)
+  {
     elements << labelFor(e, elements);
+    placeFree(elements);
+  }
   if(e.panel != currentPanel())
   {
     QSignalBlocker block(fPanel);
@@ -2133,6 +2233,21 @@ void PanelEditor::nudge(int dx, int dy)
                       qBound(0, r.y() + dy, qMax(0, panelSize.height() - r.height()))),
                elements, positions);
   }
+  // the arrow keys do not push a control onto another one
+  if(noOverlap())
+  {
+    const QSet<int> moving(items.begin(), items.end());
+    const auto others = obstacles(currentPanel(), elements, positions, moving);
+    for(int i: items)
+    {
+      if(i >= 0 && !blocksOthers(elements[i].type))
+        continue;
+      const QRect r = itemRect(i, elements, positions);
+      for(const auto &o: others)
+        if(r.intersects(o))
+          return;
+    }
+  }
   applyLayout(elements, positions, QStringLiteral("Move Element"), kNudgeMerge);
 }
 
@@ -2147,6 +2262,41 @@ void PanelEditor::moved(int index, QPoint pos)
     if(auto e = dynamic_cast<ElementItem *>(item))
       setItemPos(e->index(), e->pos().toPoint(), elements, positions);
   setItemPos(index, pos, elements, positions);
+  // dropped on another control: the dragged one goes to the nearest free place (several: they all go back)
+  if(noOverlap() && (index < 0 || blocksOthers(elements[index].type)))
+  {
+    QSet<int> moving{index};
+    for(auto item: fScene->selectedItems())
+      if(auto e = dynamic_cast<ElementItem *>(item))
+        moving << e->index();
+    const auto others = obstacles(currentPanel(), elements, positions, moving);
+    auto overlaps = [&](int i) {
+      if(i >= 0 && !blocksOthers(elements[i].type))
+        return false;
+      const QRect r = itemRect(i, elements, positions);
+      for(const auto &o: others)
+        if(r.intersects(o))
+          return true;
+      return false;
+    };
+    if(std::any_of(moving.begin(), moving.end(), overlaps))
+    {
+      // the dragged one to the nearest free place, the others selected with it by as much
+      const QSize panel(fGenerator->width(), fGenerator->height(currentPanel()));
+      const QRect r = itemRect(index, elements, positions);
+      const QPoint delta = freeSpot(r, panel, others) - r.topLeft();
+      for(int i: moving)
+      {
+        const QRect ri = itemRect(i, elements, positions);
+        setItemPos(i, ri.topLeft() + delta, elements, positions);
+      }
+      if(std::any_of(moving.begin(), moving.end(), overlaps))
+      {
+        rebuildScene();  // no room for them all there: back where they were
+        return;
+      }
+    }
+  }
   if(index >= 0)
     fSelected = elements[index].name;
   applyLayout(elements, positions, index >= 0 ? QStringLiteral("Move Element") : QStringLiteral("Move Template Widget"));

@@ -781,6 +781,79 @@ private slots:
     QCOMPARE(ReconSettings::sdkIn(shared), shared + QStringLiteral("/JukeboxSDK_5.0.0/SDK"));
     QVERIFY(!ReconSettings::findCmake().isEmpty());
   }
+
+  QRectF itemRectOf(const QString &name)
+  {
+    for(auto item: fEditor->findChild<QGraphicsView *>()->scene()->items())
+      if(item->toolTip().startsWith(name + QStringLiteral(" (")))
+        return item->sceneBoundingRect().adjusted(1, 1, -1, -1);
+    return {};
+  }
+
+  // controls placed or dropped on another one move to the nearest free place; decals may go under them
+  void noOverlaps()
+  {
+    auto noOverlap = fEditor->findChild<QCheckBox *>(QStringLiteral("noOverlap"));
+    QVERIFY(noOverlap);
+    noOverlap->setChecked(true);
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath(QStringLiteral("Knob.png"));
+    QImage img(100, 100, QImage::Format_ARGB32);
+    img.fill(Qt::white);
+    QVERIFY(img.save(path));
+    auto view = fEditor->findChild<QGraphicsView *>();
+    fEditor->setZoom(0.5);
+    const QRectF gain = itemRectOf(QStringLiteral("Gain"));
+    QVERIFY(!gain.isEmpty());
+
+    // a knob added over Gain
+    view->centerOn(gain.center());
+    int before = fElements.size();
+    fEditor->addLibraryImage(LibraryImage{path, ElementType::knob, 100, 100});
+    QTRY_VERIFY(fElements.size() > before);
+    QTest::qWait(30);
+    const QString knob = fElements[before].name;
+    QVERIFY2(!itemRectOf(knob).intersects(gain), qPrintable(knob));
+    // nothing overlaps anything (labels included)
+    QList<QRectF> controls;
+    for(const auto &e: fElements)
+      if(e.panel == Panel::front && e.type != ElementType::decal)
+        controls << itemRectOf(e.name);
+    for(int a = 0; a < controls.size(); a++)
+      for(int b = a + 1; b < controls.size(); b++)
+        QVERIFY2(!controls[a].intersects(controls[b]), qPrintable(QStringLiteral("%1 %2").arg(a).arg(b)));
+
+    // Bypass dragged onto Gain: put next to it
+    const QRectF bypass = itemRectOf(QStringLiteral("Bypass"));
+    fEditor->selectElement(QStringLiteral("Bypass"));
+    QTest::qWait(30);
+    view->centerOn(gain.center());
+    drag(view, bypass.center(), gain.center());
+    QTRY_VERIFY(element(QStringLiteral("Bypass")).x != int(bypass.x()));
+    QTest::qWait(50);
+    QVERIFY(!itemRectOf(QStringLiteral("Bypass")).intersects(itemRectOf(QStringLiteral("Gain"))));
+
+    // a decal stays where it is put, over the knob
+    view->centerOn(gain.center());
+    before = fElements.size();
+    fEditor->addLibraryImage(LibraryImage{path, ElementType::decal, 100, 100});
+    QTRY_VERIFY(fElements.size() > before);
+    QTest::qWait(30);
+    // where it was put (the middle of the view), not moved away
+    const QPointF centre = view->mapToScene(view->viewport()->rect().center());
+    QVERIFY((itemRectOf(fElements[before].name).center() - centre).manhattanLength() < 12);
+
+    // turned off: overlaps are allowed
+    noOverlap->setChecked(false);
+    view->centerOn(gain.center());
+    before = fElements.size();
+    fEditor->addLibraryImage(LibraryImage{path, ElementType::knob, 100, 100});
+    const QPointF centre2 = view->mapToScene(view->viewport()->rect().center());
+    QTRY_VERIFY(fElements.size() > before);
+    QTest::qWait(30);
+    QVERIFY((itemRectOf(fElements[before].name).center() - centre2).manhattanLength() < 12);
+    noOverlap->setChecked(true);
+  }
 };
 
 int main(int argc, char **argv)

@@ -93,6 +93,11 @@ steps), snap to a grid, select several with a rubber band, and edit the selected
 panel, position, image from the library or a file). Delete removes the selection, ⌘Z / ⇧⌘Z undo and redo every
 change, ⌘ + mouse wheel zooms. Elements with a problem are outlined in red and the problem is shown next to them.
 
+**No overlaps** (on by default, in the editor toolbar): knobs, buttons, sliders, sockets, displays and labels never
+overlap each other or the template's jacks. One added from the Media Library (or the Element menu) onto another goes to
+the nearest free place, its label too; one dragged onto another is put next to it (a selection moves together, or goes
+back when there is no room), and the arrow keys stop at the next control. Backgrounds and decals can go under them.
+
 **Zoom** with the − / + buttons or the zoom menu next to them, ⌘ + mouse wheel, or View > Zoom In (⌘=), Zoom Out (⌘-),
 Actual Size (⌘1: 100%, one panel image pixel per screen pixel) and Fit Panel in Window (⌘0, the **Fit** button). A
 fitted panel stays fitted when the window is resized; any other zoom is kept.
