@@ -97,6 +97,23 @@ foreach(embed SDK RE2DRENDER)
     endif()
   endif()
 endforeach()
+# macOS: Qt, its libraries and cmake go into the app, so it runs without Homebrew or Qt. After the SDK (it signs the app).
+if(APPLE)
+  option(RECREATE_BUNDLE "Build Qt and cmake into the app" ON)
+  if(RECREATE_BUNDLE)
+    get_target_property(RECREATE_COCOA Qt6::QCocoaIntegrationPlugin LOCATION)
+    get_filename_component(RECREATE_QT_PLUGINS "${RECREATE_COCOA}/../.." ABSOLUTE)
+    find_program(RECREATE_MACDEPLOYQT macdeployqt HINTS "${QT6_INSTALL_PREFIX}/bin")
+    if(NOT RECREATE_MACDEPLOYQT)
+      message(FATAL_ERROR "macdeployqt not found: install Qt's tools, or configure with -DRECREATE_BUNDLE=OFF")
+    endif()
+    add_custom_command(TARGET RECreate POST_BUILD
+      COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/bundle-macos.sh" "$<TARGET_BUNDLE_DIR:RECreate>"
+              "${RECREATE_MACDEPLOYQT}" "${RECREATE_QT_PLUGINS}" "${CMAKE_COMMAND}"
+      VERBATIM)
+    set_property(TARGET RECreate APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/bundle-macos.sh")
+  endif()
+endif()
 target_compile_definitions(RECreate PRIVATE RECREATE_VERSION="${PROJECT_VERSION}")
 set_target_properties(RECreate PROPERTIES
   OUTPUT_NAME "RE Create"

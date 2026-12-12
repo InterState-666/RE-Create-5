@@ -161,10 +161,13 @@ QString ReconSettings::findRender(const QString &saved, const QString &sdk)
   return {};
 }
 
+// the cmake built into the app (scripts/bundle-macos.sh): used when none is installed
+static QString bundledCmakeDir() { return QDir::cleanPath(QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/CMake/bin")); }
+
 QString ReconSettings::findCmake()
 {
   const QStringList extra{QStringLiteral("/opt/homebrew/bin"), QStringLiteral("/usr/local/bin"),
-                          QStringLiteral("/Applications/CMake.app/Contents/bin")};
+                          QStringLiteral("/Applications/CMake.app/Contents/bin"), bundledCmakeDir()};
   QString cmake = QStandardPaths::findExecutable(QStringLiteral("cmake"));
   if(cmake.isEmpty())
     cmake = QStandardPaths::findExecutable(QStringLiteral("cmake"), extra);
@@ -313,7 +316,7 @@ void ReconPreview::runNext()
   // apps started from the Finder have a minimal PATH: add the usual places of cmake
   auto env = QProcessEnvironment::systemEnvironment();
   env.insert(QStringLiteral("PATH"), env.value(QStringLiteral("PATH")) +
-                                       QStringLiteral(":/opt/homebrew/bin:/usr/local/bin:/Applications/CMake.app/Contents/bin"));
+                                       QStringLiteral(":/opt/homebrew/bin:/usr/local/bin:/Applications/CMake.app/Contents/bin:") + bundledCmakeDir());
   fProcess->setProcessEnvironment(env);
   connect(fProcess, &QProcess::readyRead, this, [this] { emit output(QString::fromLocal8Bit(fProcess->readAll())); });
   connect(fProcess, &QProcess::errorOccurred, this, [this, step](QProcess::ProcessError e) {

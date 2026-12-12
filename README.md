@@ -261,6 +261,11 @@ cmake --build build -j
 open "build/RE Create.app"
 ```
 
+On macOS the build puts Qt, its libraries and cmake (for Preview in Recon) into the app and signs it
+(`scripts/bundle-macos.sh`), so the app runs on a Mac without Homebrew or Qt. It runs on the macOS version and
+processor the Qt it was built with supports: Homebrew's libraries are made for the Mac they were installed on. Use the
+official Qt for older or Intel Macs. `-DRECREATE_BUNDLE=OFF` leaves them out.
+
 To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt prefix as the first argument).
 
 ## Layout
