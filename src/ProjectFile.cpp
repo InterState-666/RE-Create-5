@@ -24,6 +24,18 @@ QJsonObject toJson(const REInfo &info)
                      {QStringLiteral("version_number"), info.version},
                      {QStringLiteral("device_type"), toString(info.type)},
                      {QStringLiteral("device_height_ru"), info.sizeInU}};
+  if(info.wired)
+  {
+    const DeviceOptions d = effectiveOptions(info);
+    o.insert(QStringLiteral("options"),
+             QJsonObject{{QStringLiteral("accepts_notes"), d.acceptsNotes},
+                         {QStringLiteral("auto_create_track"), d.autoCreateTrack},
+                         {QStringLiteral("auto_create_note_lane"), d.autoCreateNoteLane},
+                         {QStringLiteral("supports_performance_automation"), d.performanceAutomation},
+                         {QStringLiteral("performance_controllers"), QJsonArray::fromStringList(d.controllers)},
+                         {QStringLiteral("supports_patches"), d.supportsPatches},
+                         {QStringLiteral("bypass_switch"), d.bypassSwitch}});
+  }
   if(info.labelJacks)
     o.insert(QStringLiteral("label_jacks"), true);
   if(!info.templatePositions.isEmpty())
@@ -100,7 +112,9 @@ QByteArray projectFileContent(const REInfo &info, const Generator &generator, co
     for(const auto &[k, v]: {std::pair{"ui_name", e.uiName}, std::pair{"ui_type", e.uiType}, std::pair{"unit", e.unit},
                              std::pair{"persistence", e.persistence}, std::pair{"tooltip_position", e.tooltipPosition},
                              std::pair{"tooltip_template", e.tooltipTemplate}, std::pair{"blend_mode", e.blendMode},
-                             std::pair{"orientation", e.orientation}})
+                             std::pair{"orientation", e.orientation}, std::pair{"frame_layout", e.frameLayout},
+                             std::pair{"option_split", e.optionSplit}, std::pair{"jack_group", e.jackGroup},
+                             std::pair{"channel", e.channel}})
       if(!v.isEmpty())
         o.insert(QLatin1String(k), v);
     if(e.defaultValue)
@@ -122,6 +136,8 @@ QByteArray projectFileContent(const REInfo &info, const Generator &generator, co
       o.insert(QStringLiteral("show_automation_rect"), false);
     if(e.inverted)
       o.insert(QStringLiteral("inverted"), true);
+    if(e.noneFrame)
+      o.insert(QStringLiteral("none_frame"), true);
     elements << o;
   }
   QJsonObject hashes;
@@ -165,6 +181,28 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
     deviceTypeFromString(info.value(QStringLiteral("device_type")).toString(), p.info.type);
     p.info.sizeInU = info.value(QStringLiteral("device_height_ru")).toInt(1);
     p.info.labelJacks = info.value(QStringLiteral("label_jacks")).toBool(false);
+    p.info.options = defaultOptions(p.info.type);
+    if(info.contains(QStringLiteral("options")))
+    {
+      const auto d = info.value(QStringLiteral("options")).toObject();
+      p.info.wired = true;
+      DeviceOptions &to = p.info.options;
+      to.acceptsNotes = d.value(QStringLiteral("accepts_notes")).toBool();
+      to.autoCreateTrack = d.value(QStringLiteral("auto_create_track")).toBool();
+      to.autoCreateNoteLane = d.value(QStringLiteral("auto_create_note_lane")).toBool();
+      to.performanceAutomation = d.value(QStringLiteral("supports_performance_automation")).toBool();
+      to.controllers.clear();
+      for(const auto &c: d.value(QStringLiteral("performance_controllers")).toArray())
+        to.controllers << c.toString();
+      to.supportsPatches = d.value(QStringLiteral("supports_patches")).toBool();
+      to.bypassSwitch = d.value(QStringLiteral("bypass_switch")).toBool();
+    }
+    else
+    {
+      // made by an older version: nothing new appears on its panels until it is asked for
+      p.info.options.bypassSwitch = false;
+      p.info.options.controllers.clear();
+    }
     {
       const auto positions = info.value(QStringLiteral("template_positions")).toObject();
       for(auto it = positions.begin(); it != positions.end(); ++it)
@@ -219,6 +257,11 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
       e.showRemoteBox = o.value(QStringLiteral("show_remote_box")).toBool(true);
       e.showAutomationRect = o.value(QStringLiteral("show_automation_rect")).toBool(true);
       e.inverted = o.value(QStringLiteral("inverted")).toBool(false);
+      e.noneFrame = o.value(QStringLiteral("none_frame")).toBool(false);
+      e.frameLayout = o.value(QStringLiteral("frame_layout")).toString();
+      e.optionSplit = o.value(QStringLiteral("option_split")).toString();
+      e.jackGroup = o.value(QStringLiteral("jack_group")).toString();
+      e.channel = o.value(QStringLiteral("channel")).toString();
       if(hasGeneratedImage(e.type))
       {
         // made again from the text / size
@@ -267,6 +310,16 @@ std::optional<OpenedProject> openProject(const QString &folder, QString *error)
     p.info.version = version;
   if(!deviceTypeFromString(luaValue(text, QStringLiteral("device_type")), p.info.type))
     p.warnings << QStringLiteral("Unknown device type in info.lua; using Studio FX.");
+  {
+    auto flag = [&text](const char *key) {
+      static const QString pattern = QStringLiteral("^\\s*%1\\s*=\\s*true\\b");
+      return QRegularExpression(pattern.arg(QLatin1String(key)), QRegularExpression::MultilineOption).match(text).hasMatch();
+    };
+    p.info.options.acceptsNotes = flag("accepts_notes");
+    p.info.options.autoCreateTrack = flag("auto_create_track");
+    p.info.options.autoCreateNoteLane = flag("auto_create_note_lane");
+    p.info.options.performanceAutomation = flag("supports_performance_automation");
+  }
   const int ru = luaValue(text, QStringLiteral("device_height_ru")).toInt();
   if(ru > 0)
     p.info.sizeInU = ru;

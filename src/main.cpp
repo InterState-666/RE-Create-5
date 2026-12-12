@@ -1,5 +1,7 @@
 #include "BigIndicatorStyle.h"
+#include "Jacks.h"
 #include "MainWindow.h"
+#include "OptionStrip.h"
 #include "ProjectFile.h"
 #include "ProjectWriter.h"
 
@@ -57,6 +59,7 @@ int main(int argc, char *argv[])
     add(ElementType::toggle_button, QStringLiteral("Bypass"), Panel::front, 700, 200);
     add(ElementType::momentary_button, QStringLiteral("Reset"), Panel::front, 1000, 200);
     add(ElementType::slider, QStringLiteral("Mix"), Panel::front, 1300, 300);
+    add(ElementType::option_strip, QStringLiteral("Mode"), Panel::front, 1600, 100);
     add(ElementType::toggle_button, QStringLiteral("FoldedBypass"), Panel::folded_front, 700, 20);
     add(ElementType::decal, QStringLiteral("Logo"), Panel::front, 2500, 300);
     add(ElementType::cv_input, QStringLiteral("GainCV"), Panel::back, 400, 300);
@@ -89,6 +92,8 @@ int main(int argc, char *argv[])
           e.defaultValue = 1;
           e.showAutomationRect = false;
         }
+        if(e.name == QStringLiteral("Mode"))
+          e.stepNames = {QStringLiteral("Low Pass"), QStringLiteral("Band Pass"), QStringLiteral("High Pass"), QStringLiteral("Notch")};
         if(e.name == QStringLiteral("Reset"))
         {
           e.persistence = QStringLiteral("none");
@@ -123,12 +128,42 @@ int main(int argc, char *argv[])
       info.shortName = shortName.left(10);
       info.productId = recreate::productIdFrom(info.manufacturer, info.shortName);
       info.type = type;
-      info.sizeInU = type == recreate::DeviceType::note_player ? 1 : 2;
+      info.sizeInU = 2;
+      // what the type allows: notes, patches, controls, a stereo pair and a CV pair of jacks
+      info.wired = true;
+      info.labelJacks = true;
+      info.options = recreate::defaultOptions(type);
+      info.options.supportsPatches = true;
+      if(type == recreate::DeviceType::helper || type == recreate::DeviceType::creative_fx)
+        info.options.acceptsNotes = info.options.autoCreateTrack = info.options.autoCreateNoteLane = info.options.performanceAutomation = true;
+      for(const auto &c: recreate::performanceControllers())
+        if(type == recreate::DeviceType::instrument)
+          info.options.controllers << c.key;
+      info.elements << recreate::Element{recreate::ElementType::knob, QStringLiteral("Amount"), recreate::Panel::front, 400, 250, QString()}
+                    << recreate::Element{recreate::ElementType::toggle_button, QStringLiteral("Active"), recreate::Panel::front, 800, 250, QString()}
+                    << recreate::Element{recreate::ElementType::option_strip, QStringLiteral("Mode"), recreate::Panel::front, 2400, 100, QString()};
+      recreate::setupStrip(info.elements.last());
+      {
+        recreate::JackRequest audio, cv;
+        audio.audio = audio.stereo = true;
+        audio.output = recreate::canHaveAudioOutputs(type);
+        audio.name = QStringLiteral("Side Chain");
+        cv.output = true;
+        cv.name = QStringLiteral("Gate");
+        int n = 0;
+        for(const auto &request: {audio, cv})
+          for(auto j: recreate::jackElements(request, info.elements))
+          {
+            j.x = 400 + 150 * n++;
+            j.y = 450;
+            info.elements << j;
+          }
+      }
       recreate::Generator gen(info);
       const auto files = gen.generateFiles();
       QString error = gen.errors().join(u' ');
       if(error.isEmpty())
-        error = recreate::writeFolder(dir, gen.rootName(), files);
+        error = recreate::updateFolder(QDir(dir).filePath(gen.rootName()), files, {}, recreate::projectFileContent(info, gen, files)).error;
       std::printf("%s %s\n", qPrintable(QDir(dir).filePath(gen.rootName())), error.isEmpty() ? "OK" : qPrintable(error));
       failures += error.isEmpty() ? 0 : 1;
     }

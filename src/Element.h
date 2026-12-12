@@ -19,6 +19,7 @@ enum class ElementType
   toggle_button,    // jbox.boolean property + jbox.toggle_button
   momentary_button, // jbox.boolean property + jbox.momentary_button
   slider,           // jbox.number property + jbox.sequence_fader
+  option_strip,     // stepped jbox.number property + one jbox.radio_button per option (see OptionStrip.h)
   cv_input,         // cv_inputs + jbox.cv_input_socket
   cv_output,        // cv_outputs + jbox.cv_output_socket
   audio_input,      // audio_inputs + jbox.audio_input_socket (mono)
@@ -59,6 +60,7 @@ QStringList displayFonts();
 constexpr int kDefaultLabelSize = 40;          // text height in hi-res pixels (8 px at 1x)
 constexpr int kDefaultReadoutWidth = 300;      // display size in hi-res pixels
 constexpr int kDefaultReadoutHeight = 90;
+constexpr int kMaxStripOptions = 8;
 
 struct Element
 {
@@ -81,13 +83,14 @@ struct Element
   // Property (knobs, sliders, buttons) in motherboard_def.lua; sockets use uiName only
   QString uiName;           // name shown in Reason (texts.lua), empty: the element's name
   std::optional<double> defaultValue;  // in display units: percent 0-100, linear min-max, step index, button 0/1
-  int steps = 0;            // knob / slider: 0 continuous, 2+ stepped (ui_selector with stepNames)
+  int steps = 0;            // knob / slider: 0 continuous, 2+ stepped (ui_selector with stepNames); option strip: the
+                            // number of options (0: from the image)
   QString uiType;           // knob / slider, continuous: "percent" (default) or "linear"
   double minValue = 0;      // linear: shown range
   double maxValue = 100;
   QString unit;             // linear: text after the value ("dB", "Hz")
   int decimals = 0;         // percent / linear
-  QStringList stepNames;    // stepped: one name per step (empty: 1, 2, 3...)
+  QStringList stepNames;    // stepped: one name per step (empty: 1, 2, 3...); options may be left without a name
   QString persistence;      // "" (patch), "song" or "none"
 
   // Widget (hdgui_2D.lua), as in RE Edit
@@ -102,6 +105,13 @@ struct Element
   int inset1 = 0;           // handle insets and size (0: not written)
   int inset2 = 0;
   int handleSize = 0;
+  // jacks added together (Jacks.h): the name they share, and "left" / "right" for a stereo pair
+  QString jackGroup;
+  QString channel;
+  // option strip (orientation: "" as in the artwork, "horizontal" or "vertical")
+  bool noneFrame = false;   // the first frame has nothing selected
+  QString frameLayout;      // "" (frames stacked) or "horizontal" (side by side)
+  QString optionSplit;      // "" (between the buttons of the artwork) or "equal" (equal parts)
 
   // The image file; for labels and readouts an image rendered into a cache folder (named after the element)
   QString imagePath() const;
@@ -115,7 +125,8 @@ struct Element
            persistence == o.persistence && showRemoteBox == o.showRemoteBox &&
            showAutomationRect == o.showAutomationRect && tooltipPosition == o.tooltipPosition &&
            tooltipTemplate == o.tooltipTemplate && blendMode == o.blendMode && orientation == o.orientation &&
-           inverted == o.inverted && inset1 == o.inset1 && inset2 == o.inset2 && handleSize == o.handleSize;
+           inverted == o.inverted && inset1 == o.inset1 && inset2 == o.inset2 && handleSize == o.handleSize && noneFrame == o.noneFrame &&
+           frameLayout == o.frameLayout && optionSplit == o.optionSplit && jackGroup == o.jackGroup && channel == o.channel;
   }
 };
 

@@ -49,6 +49,65 @@ QList<DeviceType> allDeviceTypes()
           DeviceType::note_player};
 }
 
+QList<PerformanceController> performanceControllers()
+{
+  auto c = [](const char *key, const char *property, const char *constructor, const char *label) {
+    return PerformanceController{QString::fromLatin1(key), QString::fromLatin1(property), QString::fromLatin1(constructor),
+                                 QString::fromLatin1(label)};
+  };
+  return {c("pitch_bend", "PitchBend", "performance_pitchbend", "Pitch bend"),
+          c("mod_wheel", "ModWheel", "performance_modwheel", "Mod wheel"),
+          c("sustain_pedal", "SustainPedal", "performance_sustainpedal", "Sustain pedal"),
+          c("expression", "Expression", "performance_expression", "Expression"),
+          c("breath_control", "BreathControl", "performance_breathcontrol", "Breath control"),
+          c("aftertouch", "Aftertouch", "performance_aftertouch", "Aftertouch")};
+}
+
+bool isEffect(DeviceType t) { return t == DeviceType::studio_fx || t == DeviceType::creative_fx; }
+bool canChooseNotes(DeviceType t) { return t != DeviceType::note_player; }
+bool canCreateTrack(DeviceType t) { return t != DeviceType::note_player; }
+bool canHaveAudioOutputs(DeviceType t) { return t != DeviceType::note_player; }
+
+DeviceOptions defaultOptions(DeviceType t)
+{
+  DeviceOptions o;
+  if(t == DeviceType::instrument)
+  {
+    o.acceptsNotes = o.autoCreateTrack = o.autoCreateNoteLane = o.performanceAutomation = true;
+    o.controllers = QStringList{QStringLiteral("pitch_bend"), QStringLiteral("mod_wheel")};
+  }
+  o.bypassSwitch = isEffect(t);
+  return o;
+}
+
+DeviceOptions effectiveOptions(const REInfo &info)
+{
+  DeviceOptions o;
+  if(!info.wired)
+  {
+    o.acceptsNotes = o.autoCreateTrack = o.autoCreateNoteLane = o.performanceAutomation = info.type == DeviceType::instrument;
+    return o;
+  }
+  o = info.options;
+  o.acceptsNotes &= canChooseNotes(info.type);
+  o.autoCreateTrack &= canCreateTrack(info.type);
+  o.autoCreateNoteLane &= o.acceptsNotes && o.autoCreateTrack;  // the lane is made in the track
+  o.performanceAutomation &= o.acceptsNotes;
+  QStringList controllers;  // in a fixed order
+  if(o.acceptsNotes)
+    for(const auto &c: performanceControllers())
+      if(o.controllers.contains(c.key))
+        controllers << c.key;
+  o.controllers = controllers;
+  o.bypassSwitch &= isEffect(info.type);
+  return o;
+}
+
+bool receivesNotes(const REInfo &info)
+{
+  return info.wired && (info.type == DeviceType::note_player || effectiveOptions(info).acceptsNotes);
+}
+
 QString mediumNameFromLong(const QString &longName) { return longName.left(limits::mediumName); }
 QString shortNameFromLong(const QString &longName) { return longName.left(limits::shortName); }
 

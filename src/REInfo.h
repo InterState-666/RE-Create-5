@@ -19,6 +19,42 @@ bool deviceTypeFromString(const QString &s, DeviceType &out);
 QString displayName(DeviceType t);
 QList<DeviceType> allDeviceTypes();
 
+// What the device does in Reason: notes, sequencer, patches (info.lua and the declarations that go with it)
+struct DeviceOptions
+{
+  bool acceptsNotes = false;           // MIDI notes: accepts_notes, /note_states/*, note handlers in Device.cpp
+  bool autoCreateTrack = false;        // a sequencer track is made with the device
+  bool autoCreateNoteLane = false;     // ... with a note lane (devices that accept notes)
+  bool performanceAutomation = false;  // automation can be recorded into note clips (devices that accept notes)
+  QStringList controllers;             // keys of performanceControllers() (devices that accept notes)
+  bool supportsPatches = false;        // patch display and browse buttons, Resources/Public/Default.repatch
+  bool bypassSwitch = false;           // effects: the On / Off / Bypass switch on the front panels
+  bool operator==(const DeviceOptions &o) const
+  {
+    return acceptsNotes == o.acceptsNotes && autoCreateTrack == o.autoCreateTrack && autoCreateNoteLane == o.autoCreateNoteLane &&
+           performanceAutomation == o.performanceAutomation && controllers == o.controllers &&
+           supportsPatches == o.supportsPatches && bypassSwitch == o.bypassSwitch;
+  }
+};
+
+// MIDI performance controllers: the property, its jbox constructor and its name
+struct PerformanceController
+{
+  QString key;          // "mod_wheel"
+  QString property;     // "ModWheel", in /custom_properties
+  QString constructor;  // "performance_modwheel"
+  QString label;        // "Modulation wheel"
+};
+QList<PerformanceController> performanceControllers();
+
+bool isEffect(DeviceType t);
+// Options that mean something for a type (the form only shows these)
+bool canChooseNotes(DeviceType t);     // not players: they always receive notes
+bool canCreateTrack(DeviceType t);     // not players
+bool canHaveAudioOutputs(DeviceType t);  // not players (SDK: audio inputs only)
+// What a new device of this type starts with
+DeviceOptions defaultOptions(DeviceType t);
+
 struct REInfo
 {
   QString longName;
@@ -33,6 +69,10 @@ struct REInfo
   bool labelJacks = false;  // labels next to the template's back panel jacks (and their names in Reason)
   // where the template's widgets were moved to: "<panel>/<node>" ("back/MainOutLeft") -> top left on the panel
   QMap<QString, QPoint> templatePositions;
+  // false: the files of the re-quickstart web form as they are (jacks without C++, notes not delivered);
+  // true (the app): options below, and every jack, note and property declared and wired in all the files
+  bool wired = false;
+  DeviceOptions options;
   QString overview;         // build sheet: what the device does (RECreate.json and BuildSheet.md only)
 };
 
@@ -49,6 +89,11 @@ QString mediumNameFromLong(const QString &longName);
 QString shortNameFromLong(const QString &longName);
 // Empty string when shortName is empty (the web form then leaves product_id alone).
 QString productIdFrom(const QString &manufacturer, const QString &shortName);
+
+// The options as they are written for this type: those that do not apply are off (wired false: the web form's)
+DeviceOptions effectiveOptions(const REInfo &info);
+// true when the device gets /note_states (players always do)
+bool receivesNotes(const REInfo &info);
 
 // Validation. Returns one message per problem, empty when the info can be generated.
 QStringList validate(const REInfo &info);

@@ -1,6 +1,8 @@
 // Types into every field of the Element panel, the way a user does, and checks that the element changes (and that
 // problems are marked on their field).
 #include "Generator.h"
+#include "JackDialog.h"
+#include "Jacks.h"
 #include "PanelEditor.h"
 #include "ReconPreview.h"
 #include "MediaLibraryWidget.h"
@@ -25,6 +27,7 @@
 #include <QMessageBox>
 #include <QTemporaryDir>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -42,6 +45,7 @@ class TestEditor : public QObject
   QList<Element> fElements;
   QMap<QString, QPoint> fPositions;
   QWidget *fWindow{};
+  DeviceType fDevice = DeviceType::studio_fx;
 
   void setElements(const QList<Element> &elements)
   {
@@ -53,6 +57,8 @@ class TestEditor : public QObject
     info.shortName = QStringLiteral("EdTest");
     info.productId = QStringLiteral("com.acme.EdTest");
     info.sizeInU = 2;
+    info.type = fDevice;
+    info.wired = true;
     info.elements = elements;
     info.labelJacks = true;
     info.templatePositions = fPositions;
@@ -139,6 +145,7 @@ class TestEditor : public QObject
 private slots:
   void init()
   {
+    fDevice = DeviceType::studio_fx;
     fEditor = std::make_unique<PanelEditor>();
     connect(fEditor.get(), &PanelEditor::elementsChanged, this,
             [this](const QList<Element> &elements, const QString &, int) { setElements(elements); }, Qt::QueuedConnection);
@@ -324,6 +331,123 @@ private slots:
 
     type(field<QLineEdit>("name"), QStringLiteral("Drive"));
     QCOMPARE(fElements.first().name, QStringLiteral("Drive"));
+  }
+
+  void optionStrip()
+  {
+    fEditor->addElementInView(ElementType::option_strip);
+    QTest::qWait(30);
+    const QString name = QStringLiteral("Options1");
+    QCOMPARE(element(name).steps, 4);
+    QVERIFY2(fGenerator->elementErrors().isEmpty(), qPrintable(fGenerator->elementErrors().join(u' ')));
+    select(name);
+    type(field<QLineEdit>("optionName1"), QStringLiteral("Saw"));
+    type(field<QLineEdit>("optionName3"), QStringLiteral("Sine"));
+    QCOMPARE(element(name).stepNames, (QStringList{QStringLiteral("Saw"), QString(), QStringLiteral("Sine")}));
+    QVERIFY(!field<QLineEdit>("optionName5")->isVisibleTo(fEditor->propertiesWidget()));
+    choose(field<QComboBox>("defaultChoice"), QStringLiteral("3: Sine"));
+    QCOMPARE(element(name).defaultValue.value_or(-1), 2.0);
+    choose(field<QComboBox>("persistence"), QStringLiteral("Song"));
+    QCOMPARE(element(name).persistence, QStringLiteral("song"));
+    choose(field<QComboBox>("optionSplit"), QStringLiteral("In equal"));
+    QCOMPARE(element(name).optionSplit, QStringLiteral("equal"));
+    QVERIFY(fGenerator->elementErrors().isEmpty());
+    // a wrong number of options is reported, and read again from the image
+    type(field<QSpinBox>("optionCount"), QStringLiteral("2"));
+    QCOMPARE(element(name).steps, 2);
+    QVERIFY(!element(name).defaultValue);
+    QVERIFY(!fGenerator->elementErrors().isEmpty());
+    QVERIFY(field<QLabel>("optionInfo")->text().contains(QStringLiteral("does not match")));
+    click(field<QPushButton>("readStrip"));
+    QCOMPARE(element(name).steps, 4);
+    QVERIFY(fGenerator->elementErrors().isEmpty());
+    // another type and back
+    choose(field<QComboBox>("type"), QStringLiteral("Knob"));
+    QCOMPARE(element(name).steps, 0);
+    choose(field<QComboBox>("type"), QStringLiteral("Option strip"));
+    QCOMPARE(element(name).steps, 4);
+  }
+
+  // Adding jacks asks for their direction and channels, and places them all on the back panel with labels
+  void addJacks()
+  {
+    auto dialogThen = [](std::function<void(JackDialog *)> answer) {
+      QTimer::singleShot(50, qApp, [answer] {
+        auto d = qobject_cast<JackDialog *>(QApplication::activeModalWidget());
+        if(!d)
+          qFatal("no jack dialog");
+        answer(d);
+      });
+    };
+    auto names = [this](ElementType t) {
+      QStringList l;
+      for(const auto &e: fElements)
+        if(e.type == t)
+          l << e.name;
+      return l.join(u',');
+    };
+    const int before = int(fElements.size());
+
+    // cancelled: nothing
+    dialogThen([](JackDialog *d) { d->reject(); });
+    fEditor->addElementInView(ElementType::audio_input);
+    QTest::qWait(30);
+    QCOMPARE(int(fElements.size()), before);
+
+    // audio, both directions, left and right
+    dialogThen([](JackDialog *d) {
+      auto name = d->findChild<QLineEdit *>(QStringLiteral("jackName"));
+      auto add = d->findChild<QPushButton *>(QStringLiteral("jackAdd"));
+      auto result = d->findChild<QLabel *>(QStringLiteral("jackResult"));
+      QVERIFY(d->findChild<QRadioButton *>(QStringLiteral("jackInput"))->isChecked());
+      QTest::keyClicks(name, QStringLiteral("2"));
+      QVERIFY(!add->isEnabled());
+      name->clear();
+      QTest::keyClicks(name, QStringLiteral("Side Chain"));
+      d->findChild<QRadioButton *>(QStringLiteral("jackBoth"))->click();
+      QVERIFY(d->findChild<QCheckBox *>(QStringLiteral("jackStereo"))->isChecked());
+      QVERIFY(result->text().contains(QStringLiteral("Side Chain Output Right")));
+      QVERIFY(add->isEnabled());
+      add->click();
+    });
+    fEditor->addElementInView(ElementType::audio_input);
+    QTest::qWait(50);
+    QCOMPARE(names(ElementType::audio_input), QStringLiteral("SideChainInputLeft,SideChainInputRight"));
+    QCOMPARE(names(ElementType::audio_output), QStringLiteral("SideChainOutputLeft,SideChainOutputRight"));
+    QVERIFY2(fGenerator->elementErrors().isEmpty(), qPrintable(fGenerator->elementErrors().join(u' ')));
+    QVERIFY(element(QStringLiteral("SideChainInputLeft")).x < element(QStringLiteral("SideChainInputRight")).x);
+    QVERIFY(element(QStringLiteral("SideChainInputLeft")).y < element(QStringLiteral("SideChainOutputLeft")).y);
+    int labels = 0;
+    for(const auto &e: fElements)
+      labels += e.type == ElementType::label && e.text.startsWith(QStringLiteral("Side Chain "));
+    QCOMPARE(labels, 4);
+
+    // CV pair; there is no stereo question
+    dialogThen([](JackDialog *d) {
+      QVERIFY(!d->findChild<QCheckBox *>(QStringLiteral("jackStereo"))->isVisible());
+      QTest::keyClicks(d->findChild<QLineEdit *>(QStringLiteral("jackName")), QStringLiteral("Gate"));
+      d->findChild<QRadioButton *>(QStringLiteral("jackBoth"))->click();
+      d->findChild<QPushButton *>(QStringLiteral("jackAdd"))->click();
+    });
+    fEditor->addElementInView(ElementType::cv_output);
+    QTest::qWait(50);
+    QVERIFY(names(ElementType::cv_input).endsWith(QStringLiteral("GateInput")));
+    QCOMPARE(names(ElementType::cv_output), QStringLiteral("GateOutput"));
+    QVERIFY(fGenerator->elementErrors().isEmpty());
+
+    // a player: audio inputs only
+    fDevice = DeviceType::note_player;
+    setElements({});
+    dialogThen([](JackDialog *d) {
+      QVERIFY(!d->findChild<QRadioButton *>(QStringLiteral("jackOutput"))->isVisible());
+      QVERIFY(!d->findChild<QRadioButton *>(QStringLiteral("jackBoth"))->isVisible());
+      QVERIFY(d->request().input && !d->request().output);
+      d->findChild<QPushButton *>(QStringLiteral("jackAdd"))->click();
+    });
+    fEditor->addElementInView(ElementType::audio_output);
+    QTest::qWait(50);
+    QVERIFY(!names(ElementType::audio_input).isEmpty() && names(ElementType::audio_output).isEmpty());
+    QVERIFY2(fGenerator->elementErrors().isEmpty(), qPrintable(fGenerator->elementErrors().join(u' ')));
   }
 
   void labelsAndDisplays()

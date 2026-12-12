@@ -1,6 +1,8 @@
+#include "JackDialog.h"
 #include "PanelEditor.h"
 #include "Generator.h"
 #include "MediaLibraryWidget.h"
+#include "OptionStrip.h"
 #include "Section.h"
 
 #include <QCheckBox>
@@ -19,6 +21,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGraphicsPixmapItem>
+#include <QGridLayout>
 #include <QGraphicsRectItem>
 #include <QGraphicsScene>
 #include <QGraphicsSceneMouseEvent>
@@ -93,6 +96,22 @@ public:
   const QString &name() const { return fName; }
   QSize size() const { return fSize; }
 
+  // option strips: the edges between the options (what each radio button takes), shown while it is selected
+  void setParts(const QList<QRect> &parts)
+  {
+    for(const auto &r: parts.mid(1))
+    {
+      const bool vertical = r.x() == 0;
+      auto line = new QGraphicsLineItem(this);
+      QPen pen(QColor(0xff, 0x40, 0xc0), 0, Qt::DashLine);
+      pen.setCosmetic(true);
+      line->setPen(pen);
+      line->setZValue(5);
+      fCuts << Cut{line, vertical, double(vertical ? r.y() : r.x()) / (vertical ? fSize.height() : fSize.width())};
+    }
+    updateHandle();
+  }
+
   // shown at this size (the generated image is resized the same way)
   void setSize(QSize size)
   {
@@ -147,6 +166,13 @@ private:
   QSize fSize;
   QSize fPanelSize;
   QPoint fStart;
+  struct Cut
+  {
+    QGraphicsLineItem *line;
+    bool vertical;
+    double at;
+  };
+  QList<Cut> fCuts;
   class ResizeHandle *fHandles[8]{};
   friend class ResizeHandle;
 };
@@ -271,6 +297,9 @@ void ElementItem::placeHandles()
   for(auto h: fHandles)
     if(h)
       h->place(fSize);
+  for(const auto &c: fCuts)
+    c.line->setLine(c.vertical ? QLineF(0, c.at * fSize.height(), fSize.width(), c.at * fSize.height())
+                               : QLineF(c.at * fSize.width(), 0, c.at * fSize.width(), fSize.height()));
 }
 
 void ElementItem::updateHandle()
@@ -282,6 +311,8 @@ void ElementItem::updateHandle()
   for(auto h: fHandles)
     if(h)
       h->setVisible(show);
+  for(const auto &c: fCuts)
+    c.line->setVisible(show);
   placeHandles();
 }
 
@@ -322,8 +353,18 @@ void PanelView::dropEvent(QDropEvent *e)
     const int frames = numFramesFromFileName(file);
     const QSize size = QImageReader(file).size();
     const QPoint center(size.width() / 2, size.height() / qMax(1, frames) / 2);
-    // a filmstrip is most likely a knob; anything else a decal (the type can be changed in the properties)
-    fEditor->addElement(frames > 1 ? ElementType::knob : ElementType::decal, scenePos - center, file);
+    // an option strip is found in its artwork; another filmstrip is most likely a knob; anything else a decal (the type can be changed in the properties)
+    if(looksLikeStrip(file, frames))
+    {
+      Element strip;
+      strip.type = ElementType::option_strip;
+      strip.image = file;
+      setupStrip(strip);
+      const QSize s = stripArt(strip).size;
+      fEditor->addElement(strip.type, scenePos - QPoint(s.width() / 2, s.height() / 2), file);
+    }
+    else
+      fEditor->addElement(frames > 1 ? ElementType::knob : ElementType::decal, scenePos - center, file);
   }
   e->acceptProposedAction();
 }
@@ -579,6 +620,62 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   image->addRow(fImage);
   image->addRow(imageButtons);
 
+  // Options: the radio buttons of an option strip
+  fOptionsForm = section(QStringLiteral("Options"), &fGroupOptions);
+  fOptionCount = new QSpinBox;
+  fOptionCount->setRange(2, kMaxStripOptions);
+  fOptionCount->setSuffix(QStringLiteral(" options"));
+  fOptionCount->setKeyboardTracking(false);
+  fReadStrip = new QPushButton(QStringLiteral("Read From Image"));
+  auto countRow = new QHBoxLayout;
+  countRow->addWidget(tip(fOptionCount, QStringLiteral("Number of buttons: the image has one frame for each, with that button selected")));
+  countRow->addWidget(tip(fReadStrip, QStringLiteral("Find the number of options and how the frames are laid out from the image")));
+  countRow->addStretch(1);
+  auto nameGrid = new QGridLayout;
+  nameGrid->setHorizontalSpacing(10);
+  for(int i = 0; i < kMaxStripOptions; i++)
+  {
+    fOptionNames[i] = new QLineEdit;
+    fOptionNames[i]->setPlaceholderText(QString::number(i + 1));
+    fOptionNames[i]->setToolTip(QStringLiteral("Name Reason shows for option %1 (value %2 in the code)").arg(i + 1).arg(i));
+    fOptionNames[i]->setObjectName(QStringLiteral("optionName%1").arg(i + 1));
+    fOptionCells[i] = new QWidget;
+    auto cell = new QHBoxLayout(fOptionCells[i]);
+    cell->setContentsMargins(0, 0, 0, 0);
+    cell->addWidget(new QLabel(QStringLiteral("%1").arg(i + 1)));
+    cell->addWidget(fOptionNames[i], 1);
+    nameGrid->addWidget(fOptionCells[i], i / 4, i % 4);
+  }
+  fOptionDirection = new QComboBox;
+  fOptionDirection->addItem(QStringLiteral("As in the image"), QString());
+  fOptionDirection->addItem(QStringLiteral("Row (horizontal)"), QStringLiteral("horizontal"));
+  fOptionDirection->addItem(QStringLiteral("Column (vertical)"), QStringLiteral("vertical"));
+  fOptionSplit = new QComboBox;
+  fOptionSplit->addItem(QStringLiteral("Between the buttons"), QString());
+  fOptionSplit->addItem(QStringLiteral("In equal parts"), QStringLiteral("equal"));
+  fFrameLayout = new QComboBox;
+  fFrameLayout->addItem(QStringLiteral("Stacked"), QString());
+  fFrameLayout->addItem(QStringLiteral("Side by side"), QStringLiteral("horizontal"));
+  fNoneFrame = new QCheckBox(QStringLiteral("First frame has nothing selected"));
+  auto framesRow = new QHBoxLayout;
+  framesRow->addWidget(tip(fFrameLayout, QStringLiteral("How the frames are laid out in the image (the sheet layout in Button Designer)")));
+  framesRow->addWidget(tip(fNoneFrame, QStringLiteral("The image has an extra frame before the options; it is only used for the unselected look")));
+  framesRow->addStretch(1);
+  auto cutRow = new QHBoxLayout;
+  cutRow->addWidget(fOptionDirection);
+  cutRow->addWidget(new QLabel(QStringLiteral("Cut")));
+  cutRow->addWidget(tip(fOptionSplit, QStringLiteral("Where one option ends and the next begins (the dashed lines on the panel)")));
+  cutRow->addStretch(1);
+  for(auto row: {countRow, framesRow, cutRow})
+    row->setSpacing(10);
+  fOptionInfo = new QLabel;
+  fOptionInfo->setWordWrap(true);
+  fOptionsForm->addRow(QStringLiteral("Options"), countRow);
+  fOptionsForm->addRow(QStringLiteral("Names"), nameGrid);
+  fOptionsForm->addRow(QStringLiteral("Frames"), framesRow);
+  fOptionsForm->addRow(QStringLiteral("Buttons"), cutRow);
+  fOptionsForm->addRow(fOptionInfo);
+
   // Value: the property in motherboard_def.lua
   fValueForm = section(QStringLiteral("Value"), &fGroupValue);
   fStepMode = new QComboBox;
@@ -694,7 +791,7 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   textStyle->addWidget(fTextSize, 1);
   textStyle->addWidget(fBold);
   fTarget = new QComboBox;
-  fTarget->setToolTip(QStringLiteral("The knob, slider or button whose value the display shows"));
+  fTarget->setToolTip(QStringLiteral("The knob, slider, button or option strip whose value the display shows"));
   fFont = new QComboBox;
   fFont->addItems(displayFonts());
   fColor = new QPushButton;
@@ -740,7 +837,8 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
     {fInverted, "inverted"}, {fInset1, "inset1"}, {fInset2, "inset2"}, {fHandleSize, "handleSize"}, {fBlend, "blend"},
     {fText, "text"}, {fTextSize, "textSize"}, {fBold, "bold"}, {fTarget, "target"}, {fFont, "font"},
     {fColor, "color"}, {fAddLabel, "addLabel"}, {fAddDisplay, "addDisplay"}, {fElementErrors, "problems"},
-    {fDelete, "remove"}};
+    {fDelete, "remove"}, {fOptionCount, "optionCount"}, {fReadStrip, "readStrip"}, {fOptionDirection, "optionDirection"},
+    {fOptionSplit, "optionSplit"}, {fFrameLayout, "frameLayout"}, {fNoneFrame, "noneFrame"}, {fOptionInfo, "optionInfo"}};
   for(const auto &[w, n]: names)
     w->setObjectName(QString::fromLatin1(n));
 
@@ -933,11 +1031,50 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   onCheck(fRemoteBox, [](Element &e, bool on) { e.showRemoteBox = on; }, QStringLiteral("Change Remote Box"));
   onCheck(fAutomationRect, [](Element &e, bool on) { e.showAutomationRect = on; }, QStringLiteral("Change Automation Outline"));
   onCheck(fInverted, [](Element &e, bool on) { e.inverted = on; }, QStringLiteral("Change Inverted"));
+  // option strips
+  onSpin(fOptionCount, [](Element &e, int v) {
+    e.steps = v;
+    while(e.stepNames.size() > v)
+      e.stepNames.removeLast();
+    if(e.defaultValue && *e.defaultValue > v - 1)
+      e.defaultValue.reset();
+  }, QStringLiteral("Change Options"));
+  for(int i = 0; i < kMaxStripOptions; i++)
+    onText(fOptionNames[i], [i](Element &e, const QString &t) {
+      while(e.stepNames.size() <= i)
+        e.stepNames << QString();
+      e.stepNames[i] = t;
+      while(!e.stepNames.isEmpty() && e.stepNames.last().isEmpty())
+        e.stepNames.removeLast();
+    }, QStringLiteral("Rename Option"));
+  onCombo(fOptionDirection, [](Element &e, const QString &d, int) { e.orientation = d; }, QStringLiteral("Change Direction"));
+  onCombo(fOptionSplit, [](Element &e, const QString &d, int) { e.optionSplit = d; }, QStringLiteral("Change Option Cuts"));
+  onCombo(fFrameLayout, [](Element &e, const QString &d, int) { e.frameLayout = d; }, QStringLiteral("Change Frame Layout"));
+  onCheck(fNoneFrame, [](Element &e, bool on) { e.noneFrame = on; }, QStringLiteral("Change First Frame"));
+  connect(fReadStrip, &QPushButton::clicked, this, [this] { edit([](Element &e) { setupStrip(e); }, QStringLiteral("Read Options From Image")); });
   connect(fAddDisplay, &QPushButton::clicked, this, [this] { addCompanion(true); });
   connect(fType, &QComboBox::activated, this, [this] {
     const auto t = ElementType(fType->currentData().toInt());
     edit([t](Element &e) {
+      if(e.type == t)
+        return;
+      if(e.type == ElementType::option_strip)
+      {
+        // its settings mean something else (or nothing) for the other types
+        e.steps = 0;
+        e.stepNames.clear();
+        e.defaultValue.reset();
+        e.orientation.clear();
+        e.frameLayout.clear();
+        e.optionSplit.clear();
+        e.noneFrame = false;
+      }
       e.type = t;
+      if(t == ElementType::option_strip)
+      {
+        e.defaultValue.reset();
+        setupStrip(e);
+      }
       if(isSocket(t))
         e.panel = Panel::back;
       if(t == ElementType::background)
@@ -978,7 +1115,11 @@ PanelEditor::PanelEditor(QWidget *parent) : QWidget(parent)
   connect(fFromLibrary, &QPushButton::clicked, this, [this] { chooseImage(true); });
   connect(fFromFile, &QPushButton::clicked, this, [this] { chooseImage(false); });
   connect(fDefaultImage, &QPushButton::clicked, this, [this] {
-    edit([](Element &e) { e.image.clear(); }, QStringLiteral("Change Element Image"));
+    edit([](Element &e) {
+      e.image.clear();
+      if(e.type == ElementType::option_strip)
+        setupStrip(e);
+    }, QStringLiteral("Change Element Image"));
   });
   connect(fDelete, &QPushButton::clicked, this, &PanelEditor::removeSelected);
 
@@ -1080,6 +1221,16 @@ QImage PanelEditor::firstFrame(const QString &path)
   return img;
 }
 
+QImage PanelEditor::elementFrame(const Element &e)
+{
+  if(e.type != ElementType::option_strip)
+    return firstFrame(e.imagePath());
+  Element natural = e;
+  natural.width = natural.height = 0;
+  const StripArt art = stripArt(natural);
+  return art.frames.value(defaultOption(e), art.frames.value(0));
+}
+
 void PanelEditor::rebuildScene()
 {
   if(!fGenerator || fPanel->count() == 0)
@@ -1120,7 +1271,7 @@ void PanelEditor::rebuildScene()
     const auto &e = fElements[i];
     if(e.panel != panel || e.type == ElementType::background)
       continue;
-    QImage img = firstFrame(e.imagePath());
+    QImage img = elementFrame(e);
     if(img.isNull())
     {
       img = QImage(100, 100, QImage::Format_ARGB32);
@@ -1130,6 +1281,8 @@ void PanelEditor::rebuildScene()
     item->setPos(e.x, e.y);
     item->setToolTip(QStringLiteral("%1 (%2)").arg(e.name, displayName(e.type)));
     fScene->addItem(item);
+    if(e.type == ElementType::option_strip)
+      item->setParts(stripArt(e).parts);
     if(e.type == ElementType::readout)
     {
       // what the display will show (drawn by display.lua in Reason)
@@ -1198,7 +1351,7 @@ QSize PanelEditor::elementSize(const Element &e)
 {
   if(isResizable(e.type) && e.width > 0 && e.height > 0)
     return {e.width, e.height};
-  const QImage img = firstFrame(e.imagePath());
+  const QImage img = elementFrame(e);
   return img.isNull() ? QSize(100, 100) : img.size();
 }
 
@@ -1286,7 +1439,7 @@ void PanelEditor::resized(int index, QSize size, std::optional<QPoint> pos)
     elements[index].x = pos->x();
     elements[index].y = pos->y();
   }
-  const bool original = size == firstFrame(elements[index].imagePath()).size();
+  const bool original = size == elementFrame(elements[index]).size();
   elements[index].width = original ? 0 : size.width();
   elements[index].height = original ? 0 : size.height();
   fSelected = elements[index].name;
@@ -1370,7 +1523,7 @@ void PanelEditor::setSize(int w, int h)
   const int i = selectedIndex();
   if(i < 0 || !isResizable(fElements[i].type))
     return;
-  const QSize original = firstFrame(fElements[i].imagePath()).size();
+  const QSize original = elementFrame(fElements[i]).size();
   // multiples of 5 (Reason draws the panels at 5 x), unless it is the image's own size
   if(QSize(w, h) != original)
   {
@@ -1409,7 +1562,7 @@ Element PanelEditor::labelFor(const Element &e, const QList<Element> &existing)
   l.type = ElementType::label;
   l.panel = e.panel;
   l.name = unusedName(e.name + QStringLiteral("Label"), existing);
-  l.text = e.name;
+  l.text = isSocket(e.type) && !e.uiName.isEmpty() ? e.uiName : e.name;
   const QSize es = elementSize(e), ls = elementSize(l);
   const int panelW = fGenerator ? fGenerator->width() : 4000, panelH = fGenerator ? fGenerator->height(e.panel) : 4000;
   l.x = qBound(0, e.x + (es.width() - ls.width()) / 2, qMax(0, panelW - ls.width()));
@@ -1827,6 +1980,15 @@ void PanelEditor::updateProperties()
                     .arg(size.width())
                     .arg(size.isValid() ? size.height() / numFramesFromFileName(path) : 0)
                     .arg(numFramesFromFileName(path)));
+  if(e.type == ElementType::option_strip)
+  {
+    const StripArt art = stripArt(e);
+    fImage->setText(QStringLiteral("%1%2<br><small>%3 x %4, %5 frames</small>")
+                      .arg(imageKey(path).toHtmlEscaped(), e.image.isEmpty() ? QStringLiteral(" (default)") : QString())
+                      .arg(art.size.width())
+                      .arg(art.size.height())
+                      .arg(optionCount(e) + (e.noneFrame ? 1 : 0)));
+  }
   fImage->setToolTip(path);
   if(hasGeneratedImage(e.type))
   {
@@ -1854,6 +2016,8 @@ void PanelEditor::updateSettings(const Element *e)
   const bool linear = number && !stepped && e->uiType == QStringLiteral("linear");
   const bool decoration = e && (e->type == ElementType::decal || e->type == ElementType::label);
   const bool slider = e && e->type == ElementType::slider;
+  const bool strip = e && e->type == ElementType::option_strip;
+  showSection(fGroupOptions, strip);
   showSection(fGroupValue, property);
   showSection(fGroupWidget, property || decoration);
   fUiName->setEnabled(e && (property || isSocket(e->type)));
@@ -1881,7 +2045,8 @@ void PanelEditor::updateSettings(const Element *e)
   // every field back to normal, then the problems marked
   const QList<QWidget *> fields{fName, fUiName, fSteps, fStepMode, fStepNames, fUiType, fMin, fMax, fUnit, fDecimals, fDefault,
                                 fDefaultOnOff, fPersistence, fTooltipPos, fTooltipText, fOrientation, fInset1, fInset2,
-                                fHandleSize, fBlend, fTarget, fFont, fX, fY, fW, fH};
+                                fHandleSize, fBlend, fTarget, fFont, fX, fY, fW, fH, fOptionCount, fOptionNames[0],
+                                fOptionDirection};
   for(auto w: fields)
   {
     w->setStyleSheet(QString());
@@ -1894,6 +2059,27 @@ void PanelEditor::updateSettings(const Element *e)
   }
 
   fUiName->setText(e->uiName);
+  if(strip)
+  {
+    const StripArt art = stripArt(*e);
+    const int n = optionCount(*e);
+    fOptionCount->setValue(n);
+    for(int i = 0; i < kMaxStripOptions; i++)
+    {
+      fOptionCells[i]->setVisible(i < n);
+      fOptionNames[i]->setText(e->stepNames.value(i));
+    }
+    fOptionDirection->setCurrentIndex(qMax(0, fOptionDirection->findData(e->orientation)));
+    fOptionSplit->setCurrentIndex(qMax(0, fOptionSplit->findData(e->optionSplit)));
+    fFrameLayout->setCurrentIndex(qMax(0, fFrameLayout->findData(e->frameLayout)));
+    fNoneFrame->setChecked(e->noneFrame);
+    QString info = QStringLiteral("Becomes %1 radio buttons on one property: 0 to %2 in the code.").arg(n).arg(n - 1);
+    if(!art.error.isEmpty())
+      info = QStringLiteral("The image does not match: ") + art.error;
+    else if(!art.fromArtwork && e->optionSplit.isEmpty())
+      info += QStringLiteral(" The buttons were not found in the image, so it is cut in equal parts.");
+    fOptionInfo->setText(info.toHtmlEscaped());
+  }
   fStepMode->setCurrentIndex(e->steps >= 2 ? 1 : 0);
   fSteps->setValue(qMax(2, e->steps));
   fStepNames->setText(e->stepNames.join(QStringLiteral(", ")));
@@ -1925,7 +2111,10 @@ void PanelEditor::updateSettings(const Element *e)
     fDefault->setValue(e->defaultValue.value_or(50));
   }
   fDefaultOnOff->clear();
-  if(stepped)
+  if(strip)
+    for(int i = 0; i < optionCount(*e); i++)
+      fDefaultOnOff->addItem(QStringLiteral("%1: %2").arg(i + 1).arg(optionName(*e, i)));
+  else if(stepped)
     for(int i = 0; i < e->steps; i++)
       fDefaultOnOff->addItem(QStringLiteral("%1: %2").arg(i + 1).arg(e->stepNames.value(i, QString::number(i + 1))));
   else
@@ -1955,12 +2144,12 @@ void PanelEditor::updateSettings(const Element *e)
 
   // problems: marked on their field, listed in Problems
   const QHash<QString, QWidget *> byField{
-    {QStringLiteral("uiName"), fUiName},       {QStringLiteral("steps"), fStepMode},
-    {QStringLiteral("stepNames"), fStepNames}, {QStringLiteral("uiType"), fUiType},
+    {QStringLiteral("uiName"), fUiName},       {QStringLiteral("steps"), strip ? static_cast<QWidget *>(fOptionCount) : fStepMode},
+    {QStringLiteral("stepNames"), strip ? fOptionNames[0] : fStepNames}, {QStringLiteral("uiType"), fUiType},
     {QStringLiteral("maxValue"), fMax},        {QStringLiteral("unit"), fUnit},
     {QStringLiteral("decimals"), fDecimals},   {QStringLiteral("defaultValue"), number && !stepped ? static_cast<QWidget *>(fDefault) : fDefaultOnOff},
     {QStringLiteral("persistence"), fPersistence}, {QStringLiteral("tooltipPosition"), fTooltipPos},
-    {QStringLiteral("tooltipTemplate"), fTooltipText}, {QStringLiteral("orientation"), fOrientation},
+    {QStringLiteral("tooltipTemplate"), fTooltipText}, {QStringLiteral("orientation"), strip ? fOptionDirection : fOrientation},
     {QStringLiteral("handleSize"), fHandleSize}, {QStringLiteral("blendMode"), fBlend}};
   const QString mark = QStringLiteral("border: 2px solid #c0392b; border-radius: 3px;");
   for(const auto &[field, message]: settingsProblems(*e))
@@ -1986,6 +2175,8 @@ void PanelEditor::updateSettings(const Element *e)
           w->setStyleSheet(mark);
       if(e->type == ElementType::readout && (msg.contains(QStringLiteral("value it displays")) || msg.contains(QStringLiteral("is not a knob"))))
         fTarget->setStyleSheet(mark);
+      if(strip && msg.contains(QStringLiteral("options need")))
+        fOptionCount->setStyleSheet(mark);
       if(msg.contains(QStringLiteral("font")))
         fFont->setStyleSheet(mark);
     }
@@ -2044,6 +2235,11 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
       e.name = nextElementName(e.type, fElements);
     }
   }
+  if(isSocket(e.type))
+  {
+    addJacks(type, pos, image);
+    return;
+  }
   if(e.type == ElementType::background)
   {
     if(e.image.isEmpty())
@@ -2054,6 +2250,8 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
       e.image = picked->path;
     }
   }
+  if(e.type == ElementType::option_strip)
+    setupStrip(e);
   if(!fitToPanel(e))
     return;
   if(e.type == ElementType::background)
@@ -2098,6 +2296,61 @@ void PanelEditor::addElement(ElementType type, QPoint pos, const QString &image)
     setCurrentPanel(e.panel);
   }
   apply(elements, QStringLiteral("Add %1").arg(displayName(e.type)));
+}
+
+void PanelEditor::addJacks(ElementType type, QPoint pos, const QString &image)
+{
+  const QStringList reserved = fGenerator->reservedNames();
+  JackDialog dialog(type, fGenerator->info().type, fElements, reserved, this);
+  if(dialog.exec() != QDialog::Accepted)
+    return;
+  const auto jacks = jackElements(dialog.request(), fElements, reserved, image);
+  if(jacks.isEmpty())
+    return;
+
+  // a column per channel, a row per direction; wide enough for the labels under them
+  const bool labels = fAutoLabel->isChecked();
+  QSize cell;
+  for(const auto &j: jacks)
+  {
+    QSize s = elementSize(j);
+    if(labels)
+    {
+      const QSize ls = elementSize(labelFor(j, fElements));
+      s = QSize(qMax(s.width(), ls.width()), s.height() + 8 + ls.height());
+    }
+    cell = cell.expandedTo(s);
+  }
+  cell += QSize(30, 20);
+  const int columns = jacks.first().channel.isEmpty() ? 1 : 2, rows = int(jacks.size()) / columns;
+  const QSize panel(fGenerator->width(), fGenerator->height(Panel::back));
+  pos = snap(pos);
+  pos.setX(qBound(0, pos.x(), qMax(0, panel.width() - columns * cell.width())));
+  pos.setY(qBound(0, pos.y(), qMax(0, panel.height() - rows * cell.height())));
+
+  QList<Element> elements = fElements;
+  for(int i = 0; i < jacks.size(); i++)
+  {
+    Element j = jacks[i];
+    const QSize s = elementSize(j);
+    j.x = pos.x() + (i % columns) * cell.width() + (cell.width() - s.width()) / 2;
+    j.y = pos.y() + (i / columns) * cell.height();
+    elements << j;
+    placeFree(elements);
+    if(labels)
+    {
+      elements << labelFor(elements.last(), elements);
+      placeFree(elements);
+    }
+  }
+  fSelected = jacks.first().name;
+  if(currentPanel() != Panel::back)
+  {
+    QSignalBlocker block(fPanel);
+    setCurrentPanel(Panel::back);
+  }
+  apply(elements, jacks.size() == 1 ? QStringLiteral("Add %1").arg(displayName(jacks.first().type))
+                                    : QStringLiteral("Add %1 Jacks").arg(jacks.size()));
 }
 
 bool PanelEditor::fitToPanel(Element &e)
@@ -2365,6 +2618,8 @@ void PanelEditor::chooseImage(bool fromLibrary)
   }
   Element changed = fElements[i];
   changed.image = path;
+  if(changed.type == ElementType::option_strip)
+    setupStrip(changed);
   if(!fitToPanel(changed))
     return;
   edit([changed](Element &e) { e = changed; }, QStringLiteral("Change Element Image"));

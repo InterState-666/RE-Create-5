@@ -1,4 +1,5 @@
 #include "MediaLibraryWidget.h"
+#include "OptionStrip.h"
 
 #include <QComboBox>
 #include <QGridLayout>
@@ -51,6 +52,9 @@ QList<QPointer<MediaLibraryWidget>> &instances()
 }
 
 constexpr int kHashRole = Qt::UserRole;
+constexpr int kStripRole = Qt::UserRole + 2;
+// not a category of the library (which RE Edit shares): the images that are option strips, whatever their category
+constexpr int kOptionStrips = -2;
 
 QString qs(const std::string &s) { return QString::fromStdString(s); }
 QString qs(const std::filesystem::path &p) { return QString::fromStdString(p.u8string()); }
@@ -73,7 +77,8 @@ std::optional<media::Category> categoryFor(ElementType t)
   {
     case ElementType::knob: return media::Category::kKnobs;
     case ElementType::toggle_button:
-    case ElementType::momentary_button: return media::Category::kButtons;
+    case ElementType::momentary_button:
+    case ElementType::option_strip: return media::Category::kButtons;
     case ElementType::slider: return media::Category::kSliders;
     case ElementType::cv_input:
     case ElementType::cv_output:
@@ -153,6 +158,7 @@ MediaLibraryWidget::MediaLibraryWidget(QWidget *parent, const QString &root)
   fCategory->addItem(QStringLiteral("All categories"), -1);
   for(auto c: media::kAllCategories)
     fCategory->addItem(QString::fromLatin1(media::toString(c)), int(c));
+  fCategory->addItem(QStringLiteral("Option strips"), kOptionStrips);
   fImport = new QPushButton(QStringLiteral("Import…"));
   fImport->setToolTip(QStringLiteral("Copies the PNG images of a folder into the library (the originals are not moved)"));
   fLocation = new QPushButton(QStringLiteral("Folder"));
@@ -410,7 +416,8 @@ void MediaLibraryWidget::showImported(const QStringList &hashes)
   for(int i = 0; !hidden && i < fGrid->count(); i++)
   {
     auto w = fGrid->item(i);
-    if(hashes.contains(w->data(kHashRole).toString()) && category >= 0 && w->data(Qt::UserRole + 1).toInt() != category)
+    if(hashes.contains(w->data(kHashRole).toString()) && ((category >= 0 && w->data(Qt::UserRole + 1).toInt() != category) ||
+                                                                        (category == kOptionStrips && !w->data(kStripRole).toBool())))
       hidden = true;
   }
   if(hidden)
@@ -467,11 +474,46 @@ LibraryImage MediaLibraryWidget::toImage(const media::Item &item) const
   image.type = elementTypeForWidget(qs(media::suggestWidgetType(item, item.fCategory == media::Category::kSockets)));
   image.frameWidth = item.frameWidth();
   image.frameHeight = item.frameHeight();
+  if(isStrip(item))
+  {
+    Element e;
+    e.type = image.type = ElementType::option_strip;
+    e.image = image.path;
+    setupStrip(e);
+    const QSize size = stripArt(e).size;
+    image.frameWidth = size.width();
+    image.frameHeight = size.height();
+  }
   return image;
+}
+
+bool MediaLibraryWidget::isStrip(const media::Item &item) const
+{
+  switch(item.fCategory)
+  {
+    case media::Category::kKnobs:
+    case media::Category::kSliders:
+    case media::Category::kSockets:
+    case media::Category::kPanels:
+      return false;
+    default:
+      return looksLikeStrip(qs(fLibrary->pathOf(item)), item.fNumFrames);
+  }
 }
 
 QPixmap MediaLibraryWidget::thumbnail(const media::Item &item) const
 {
+  if(isStrip(item))
+  {
+    // one frame, also when the file name does not say how many there are
+    Element e;
+    e.type = ElementType::option_strip;
+    e.image = qs(fLibrary->pathOf(item));
+    setupStrip(e);
+    const StripArt art = stripArt(e);
+    if(!art.frames.isEmpty())
+      return fitted(art.frames.first(), fTileSize ? fTileSize->value() : LibraryGrid::kDefaultTile, devicePixelRatioF());
+  }
   // first frame: from the thumbnail file when there is one, else from the image itself
   QImage img(qs(fLibrary->thumbnailsDir() / (item.thumbnailKey() + ".png")));
   if(img.isNull())
@@ -522,6 +564,7 @@ void MediaLibraryWidget::refreshItems()
                     .arg(item.frameHeight())
                     .arg(item.fNumFrames));
     w->setData(Qt::UserRole + 1, int(item.fCategory));
+    w->setData(kStripRole, isStrip(item));
     fGrid->addItem(w);
     if(qs(item.fHash) == current)
       fGrid->setCurrentItem(w);
@@ -539,7 +582,8 @@ void MediaLibraryWidget::applyFilter()
   for(int i = 0; i < fGrid->count(); i++)
   {
     auto w = fGrid->item(i);
-    const bool visible = (category < 0 || w->data(Qt::UserRole + 1).toInt() == category) &&
+    const bool visible = (category == -1 || (category == kOptionStrips ? w->data(kStripRole).toBool()
+                                                                       : w->data(Qt::UserRole + 1).toInt() == category)) &&
                          (search.isEmpty() || w->text().contains(search, Qt::CaseInsensitive));
     w->setHidden(!visible);
     shown += visible ? 1 : 0;
@@ -572,7 +616,17 @@ void MediaLibraryWidget::showDetails()
   QImage img(qs(fLibrary->pathOf(*item)));
   if(!img.isNull())
   {
-    img = img.copy(0, 0, img.width(), item->frameHeight());
+    const auto shown = toImage(*item);
+    if(shown.type == ElementType::option_strip)
+    {
+      Element e;
+      e.type = shown.type;
+      e.image = shown.path;
+      setupStrip(e);
+      img = stripArt(e).frames.value(0);
+    }
+    else
+      img = img.copy(0, 0, img.width(), item->frameHeight());
     fPreview->setPixmap(fitted(img, fPreview->width(), devicePixelRatioF()));
   }
   fInfo->setText(QStringLiteral("<b>%1</b><br>%2<br>Image: %3 x %4<br>Frame: %5 x %6<br>Frames: %7<br>Becomes: %8")
@@ -796,7 +850,9 @@ std::optional<LibraryImage> MediaLibraryWidget::pick(QWidget *parent, const QStr
   dialog.resize(560, 720);
   auto v = new QVBoxLayout(&dialog);
   auto lib = new MediaLibraryWidget(&dialog);
-  if(filter)
+  if(filter == ElementType::option_strip)
+    lib->fCategory->setCurrentIndex(lib->fCategory->findData(kOptionStrips));
+  else if(filter)
     if(auto c = categoryFor(*filter))
       lib->fCategory->setCurrentIndex(lib->fCategory->findData(int(*c)));
   v->addWidget(lib, 1);

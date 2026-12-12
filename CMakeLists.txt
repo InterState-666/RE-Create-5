@@ -32,6 +32,8 @@ target_compile_features(reedit_media PUBLIC cxx_std_17)
 # Everything except the UI, so tests can link it
 add_library(recreate_core STATIC
   src/Element.h src/Element.cpp
+  src/OptionStrip.h src/OptionStrip.cpp
+  src/Jacks.h src/Jacks.cpp
   src/REInfo.h src/REInfo.cpp
   src/Generator.h src/Generator.cpp
   src/ProjectWriter.h src/ProjectWriter.cpp
@@ -51,6 +53,7 @@ qt_add_executable(RECreate MACOSX_BUNDLE
   src/MainWindow.h src/MainWindow.cpp
   src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp
   src/PanelEditor.h src/PanelEditor.cpp
+  src/JackDialog.h src/JackDialog.cpp
   src/Section.h src/Section.cpp src/BigIndicatorStyle.h
   src/BuildSheetWidget.h src/BuildSheetWidget.cpp
   src/ReconPreview.h src/ReconPreview.cpp
@@ -111,7 +114,7 @@ target_compile_definitions(test_generator PRIVATE RECREATE_FIXTURES_DIR="${CMAKE
 add_test(NAME test_generator COMMAND test_generator)
 
 # the Element panel, driven like a user does
-qt_add_executable(test_editor tests/test_editor.cpp src/PanelEditor.h src/PanelEditor.cpp src/Section.h src/Section.cpp
+qt_add_executable(test_editor tests/test_editor.cpp src/PanelEditor.h src/PanelEditor.cpp src/JackDialog.h src/JackDialog.cpp src/Section.h src/Section.cpp
                   src/ReconPreview.h src/ReconPreview.cpp
                   src/MediaLibraryWidget.h src/MediaLibraryWidget.cpp)
 target_link_libraries(test_editor PRIVATE recreate_core Qt6::Widgets Qt6::Test)

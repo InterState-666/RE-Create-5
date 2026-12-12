@@ -7,6 +7,7 @@
 #include <memory>
 
 class QAbstractButton;
+class QWidget;
 class Section;
 class QCheckBox;
 class QComboBox;
@@ -61,6 +62,9 @@ private:
   QLineEdit *addTextField(QFormLayout *form, const QString &label, int maxLength, const QString &desc,
                           QLabel **counter, QWidget *extra = nullptr);
   void updateProductId();
+  // The options that apply to the device type are shown, with the project's values
+  void setOptions(const DeviceOptions &options);
+  void showOptions();
   void onLongNameEdited(const QString &text);
   void onManufacturerEdited(const QString &text);
   void refresh();
@@ -88,6 +92,16 @@ private:
   QComboBox *fSize{};
   QAbstractButton *fLabelJacks{};  // the switch of fJackSection
   ::Section *fJackSection{};
+  // device options (the values are in fOptions; boxes that do not apply to the type are hidden)
+  DeviceOptions fOptions;
+  bool fShowingOptions = false;
+  ::Section *fMidiSection{};
+  QLabel *fPlayerNotes{};
+  QCheckBox *fAcceptsNotes{}, *fAutoTrack{}, *fAutoLane{}, *fPerformance{}, *fPatches{}, *fBypass{};
+  QWidget *fControllerRow{};
+  QMap<QCheckBox *, bool DeviceOptions::*> fOptionBoxes;
+  QMap<QCheckBox *, QWidget *> fOptionRows;
+  QMap<QString, QCheckBox *> fControllers;
   QLabel *fErrors{};
   QPushButton *fSaveZip{};
   QPushButton *fSaveFolder{};

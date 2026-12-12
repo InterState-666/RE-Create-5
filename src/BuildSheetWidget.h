@@ -40,6 +40,7 @@ private:
   QPushButton *fExport{};
   QPushButton *fCopy{};
   QLabel *fStatus{};
+  QStringList fSetup;  // the device setup and jack rows shown
   bool fUpdating = false;
 };
 

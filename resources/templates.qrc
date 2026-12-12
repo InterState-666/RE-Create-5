@@ -4,6 +4,7 @@
     <file>elements/images/Cable_Attachment_CV_01_1frames.png</file>
     <file>elements/images/Fader_01_60frames.png</file>
     <file>elements/images/Knob_01_63frames.png</file>
+    <file>elements/images/OptionStrip_01_4frames.png</file>
     <file>elements/src/cpp/Device.cpp</file>
     <file>elements/src/cpp/Device.h</file>
     <file>plugin/images/BuiltIn/Cable_Attachment_Audio_01_1frames.png</file>
@@ -29,5 +30,12 @@
     <file>plugin/skeletons/common/test/cpp/test-Device.cpp</file>
     <file>plugin/skeletons/note_player/GUI2D/device_2D.lua</file>
     <file>plugin/skeletons/note_player/GUI2D/hdgui_2D.lua</file>
+    <file>wired/src/cpp/Device.h</file>
+    <file>wired/src/cpp/Device.cpp</file>
+    <file>wired/images/Fader_Bypass_3frames.png</file>
+    <file>wired/images/OnOffBypassText_dark_1frames.png</file>
+    <file>wired/images/PatchBrowseGroup.png</file>
+    <file>wired/images/PatchNameFrame.png</file>
+    <file>wired/images/PatchNameSurface.png</file>
   </qresource>
 </RCC>

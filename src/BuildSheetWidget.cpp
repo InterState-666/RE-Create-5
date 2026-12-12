@@ -156,6 +156,14 @@ void BuildSheetWidget::setProject(const REInfo &info, const Generator *generator
     }
     return true;
   }();
+  QStringList setup;
+  for(const auto &[name, value]: deviceSetup(info))
+    setup << name << value;
+  const auto jacks = generator ? generator->jacks() : QList<Generator::Jack>{};
+  for(const auto &j: jacks)
+    setup << QStringLiteral("%1\n%2%3").arg(j.uiName, j.path(), j.fromTemplate ? QStringLiteral(" · template") : QString()) << jackDescription(j);
+  const bool sameSetup = setup == fSetup;
+  fSetup = setup;
   fInfo = info;
   fUpdating = true;
   if(fOverview->toPlainText() != info.overview)
@@ -169,12 +177,12 @@ void BuildSheetWidget::setProject(const REInfo &info, const Generator *generator
                                            : QStringLiteral("%1 of %2 element(s) described").arg(filled).arg(info.elements.size()));
   fCopy->setEnabled(true);
 
-  if(sameRows && fTable->rowCount() > 0)
+  if(sameRows && sameSetup && fTable->rowCount() > 0)
   {
     for(int r = 0; r < fTable->rowCount(); r++)
       if(auto item = fTable->item(r, 1))
         for(const auto &e: info.elements)
-          if(e.name == item->data(kNameRole).toString() && item->text() != e.notes)
+          if(item->data(kNameRole).isValid() && e.name == item->data(kNameRole).toString() && item->text() != e.notes)
           {
             item->setText(e.notes);
             fTable->resizeRowToContents(r);
@@ -187,11 +195,10 @@ void BuildSheetWidget::setProject(const REInfo &info, const Generator *generator
   const int scroll = fTable->verticalScrollBar()->value();
   fTable->clearContents();
   fTable->setRowCount(0);
-  for(auto p: buildSheetPanels(info))
-  {
+  auto addHeader = [this](const QString &text) {
     const int header = fTable->rowCount();
     fTable->insertRow(header);
-    auto title = new QTableWidgetItem(panelTitle(p));
+    auto title = new QTableWidgetItem(text);
     QFont bold = title->font();
     bold.setBold(true);
     title->setFont(bold);
@@ -199,7 +206,29 @@ void BuildSheetWidget::setProject(const REInfo &info, const Generator *generator
     title->setBackground(palette().alternateBase());
     fTable->setItem(header, 0, title);
     fTable->setSpan(header, 0, 1, 2);
+  };
 
+  // how the device is set up and every jack: from the Device panel and the back panel, not typed here
+  const int settings = int(setup.size()) / 2 - int(jacks.size());
+  for(int i = 0; i < setup.size() / 2; i++)
+  {
+    if(i == 0)
+      addHeader(QStringLiteral("Device Setup"));
+    if(i == settings)
+      addHeader(QStringLiteral("Jacks"));
+    const int row = fTable->rowCount();
+    fTable->insertRow(row);
+    for(int c = 0; c < 2; c++)
+    {
+      auto item = new QTableWidgetItem(setup[2 * i + c]);
+      item->setFlags(Qt::ItemIsEnabled);
+      fTable->setItem(row, c, item);
+    }
+  }
+
+  for(auto p: buildSheetPanels(info))
+  {
+    addHeader(panelTitle(p));
     for(const auto &e: info.elements)
     {
       if(e.panel != p)
@@ -220,7 +249,7 @@ void BuildSheetWidget::setProject(const REInfo &info, const Generator *generator
   }
   fTable->resizeRowsToContents();
   for(int r = 0; r < fTable->rowCount(); r++)
-    if(fTable->item(r, 1))
+    if(fTable->item(r, 1) && fTable->item(r, 1)->data(kNameRole).isValid())
       fTable->setRowHeight(r, qMax(fTable->rowHeight(r), 54));
   fTable->verticalScrollBar()->setValue(scroll);
   fUpdating = false;

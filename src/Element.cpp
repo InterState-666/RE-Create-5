@@ -41,6 +41,7 @@ bool panelFromString(const QString &s, Panel &out)
 QList<ElementType> allElementTypes()
 {
   return {ElementType::knob,      ElementType::toggle_button, ElementType::momentary_button, ElementType::slider,
+          ElementType::option_strip,
           ElementType::cv_input,  ElementType::cv_output,     ElementType::audio_input,      ElementType::audio_output,
           ElementType::decal,     ElementType::background,    ElementType::label,            ElementType::readout};
 }
@@ -53,6 +54,7 @@ QString toString(ElementType t)
     case ElementType::toggle_button: return QStringLiteral("toggle_button");
     case ElementType::momentary_button: return QStringLiteral("momentary_button");
     case ElementType::slider: return QStringLiteral("slider");
+    case ElementType::option_strip: return QStringLiteral("option_strip");
     case ElementType::cv_input: return QStringLiteral("cv_input");
     case ElementType::cv_output: return QStringLiteral("cv_output");
     case ElementType::audio_input: return QStringLiteral("audio_input");
@@ -86,6 +88,7 @@ QString displayName(ElementType t)
     case ElementType::toggle_button: return QStringLiteral("Button (toggle)");
     case ElementType::momentary_button: return QStringLiteral("Button (momentary)");
     case ElementType::slider: return QStringLiteral("Slider");
+    case ElementType::option_strip: return QStringLiteral("Option strip (radio buttons)");
     case ElementType::cv_input: return QStringLiteral("CV input socket");
     case ElementType::cv_output: return QStringLiteral("CV output socket");
     case ElementType::audio_input: return QStringLiteral("Audio input socket");
@@ -106,6 +109,7 @@ bool hasProperty(ElementType t)
     case ElementType::toggle_button:
     case ElementType::momentary_button:
     case ElementType::slider:
+    case ElementType::option_strip:
       return true;
     default:
       return false;
@@ -136,6 +140,7 @@ QString defaultNamePrefix(ElementType t)
     case ElementType::toggle_button:
     case ElementType::momentary_button: return QStringLiteral("Button");
     case ElementType::slider: return QStringLiteral("Slider");
+    case ElementType::option_strip: return QStringLiteral("Options");
     case ElementType::cv_input: return QStringLiteral("CVIn");
     case ElementType::cv_output: return QStringLiteral("CVOut");
     case ElementType::audio_input: return QStringLiteral("AudioIn");
@@ -156,6 +161,7 @@ QString defaultImage(ElementType t)
     case ElementType::toggle_button:
     case ElementType::momentary_button: return QStringLiteral(":/elements/images/Button_01_2frames.png");
     case ElementType::slider: return QStringLiteral(":/elements/images/Fader_01_60frames.png");
+    case ElementType::option_strip: return QStringLiteral(":/elements/images/OptionStrip_01_4frames.png");
     case ElementType::cv_input:
     case ElementType::cv_output: return QStringLiteral(":/elements/images/Cable_Attachment_CV_01_1frames.png");
     case ElementType::audio_input:
@@ -282,6 +288,24 @@ QList<QPair<QString, QString>> settingsProblems(const Element &e)
       if(e.inset1 < 0 || e.inset2 < 0 || e.handleSize < 0)
         add("handleSize", QStringLiteral("handle insets and size cannot be negative."));
     }
+  }
+  else if(e.type == ElementType::option_strip)
+  {
+    if(e.steps != 0 && (e.steps < 2 || e.steps > kMaxStripOptions))
+      add("steps", QStringLiteral("an option strip has 2 to %1 options.").arg(kMaxStripOptions));
+    else if(e.steps > 0 && e.stepNames.size() > e.steps)
+      add("stepNames", QStringLiteral("%1 option names for %2 options.").arg(e.stepNames.size()).arg(e.steps));
+    for(const auto &n: e.stepNames)
+      if(n.contains(u'"') || n.contains(u'\\'))
+      {
+        add("stepNames", QStringLiteral("option names cannot contain quotes or backslashes."));
+        break;
+      }
+    const int last = (e.steps > 0 ? e.steps : kMaxStripOptions) - 1;
+    if(e.defaultValue && (*e.defaultValue < 0 || *e.defaultValue > last || *e.defaultValue != std::floor(*e.defaultValue)))
+      add("defaultValue", QStringLiteral("the default option must be 0 to %1.").arg(last));
+    if(!e.orientation.isEmpty() && e.orientation != QStringLiteral("vertical") && e.orientation != QStringLiteral("horizontal"))
+      add("orientation", QStringLiteral("unknown orientation %1.").arg(e.orientation));
   }
   else if(e.type == ElementType::toggle_button || e.type == ElementType::momentary_button)
   {

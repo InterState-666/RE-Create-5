@@ -143,6 +143,8 @@ private:
   void rebuildScene();
   void updateProperties();
   void addElement(ElementType type, QPoint pos, const QString &image = QString());
+  // Asks what jacks to add (JackDialog) and adds them, inputs above outputs
+  void addJacks(ElementType type, QPoint pos, const QString &image);
   void removeSelected();
   void nudge(int dx, int dy);
   void moved(int index, QPoint pos);
@@ -150,6 +152,8 @@ private:
   void edit(const std::function<void(Element &)> &change, const QString &description, int mergeId = -1);
   void chooseImage(bool fromLibrary);
   QImage firstFrame(const QString &path);
+  // e as shown on the panel, at the image's own size (option strips: with the default option selected)
+  QImage elementFrame(const Element &e);
   Oversize askOversize(const Element &e, QSize image, QSize panel);
   // Asks what to do with an image larger than its panel (a background: of another size); false: cancelled
   bool fitToPanel(Element &e);
@@ -211,6 +215,18 @@ private:
     *fGroupAdd{}, *fGroupProblems{};
   QFormLayout *fValueForm{};
   QFormLayout *fWidgetForm{};
+  // option strips
+  Section *fGroupOptions{};
+  QFormLayout *fOptionsForm{};
+  QSpinBox *fOptionCount{};
+  QLineEdit *fOptionNames[kMaxStripOptions]{};
+  QWidget *fOptionCells[kMaxStripOptions]{};
+  QComboBox *fOptionDirection{};
+  QComboBox *fOptionSplit{};
+  QComboBox *fFrameLayout{};
+  QCheckBox *fNoneFrame{};
+  QPushButton *fReadStrip{};
+  QLabel *fOptionInfo{};
   QLineEdit *fUiName{};
   QSpinBox *fSteps{};
   QComboBox *fStepMode{};

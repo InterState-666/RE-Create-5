@@ -5,7 +5,9 @@ Templates under resources/plugin come from re-quickstart by pongasoft
 The images under resources/plugin/images/BuiltIn are stock images from the Rack Extension SDK
 by Reason Studios, distributed under the Rack Extension SDK License
 (resources/plugin/skeletons/common/RE_License.txt). The images under resources/elements/images come from the
-Reason Studios RE2D Stock Graphics 1.1, under the same license.
+Reason Studios RE2D Stock Graphics 1.1, under the same license. The patch display and browse button images
+under resources/wired/images come from the Rack Extension SDK's examples under the same license.
+The bypass switch images there and OptionStrip_01_4frames.png were made for RE Create.
 
 third_party/miniz is miniz by Rich Geldreich and contributors, MIT license (third_party/miniz/LICENSE).
 

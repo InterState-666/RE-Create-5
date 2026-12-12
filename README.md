@@ -21,7 +21,7 @@ the golden tests in `tests/`.
 backgrounds to the front, back and folded panels. Each element writes:
 
 - its property (`documentOwnerProperties`) or socket (`cv_inputs`, `audio_outputs`, ...) in `motherboard_def.lua`,
-  plus a mono routing target for audio sockets
+  plus a routing target for audio sockets (mono, or a stereo pair and target for left and right jacks)
 - its node, offset and image (with the frame count from the file name, e.g. `Knob_01_63frames.png`) in
   `GUI2D/device_2D.lua`, and its widget (`jbox.analog_knob`, `jbox.sequence_fader`, `jbox.cv_input_socket`, ...)
   in `GUI2D/hdgui_2D.lua`; decals only go in `device_2D.lua`
@@ -33,6 +33,34 @@ backgrounds to the front, back and folded panels. Each element writes:
 A background replaces `Panel_<panel>.png` and must be exactly the panel size. With no elements the project is
 byte-identical to the web form; with elements the output is fixed by `tests/fixtures/elements-hashes.json`, and
 `tests/check_project.lua` (run by ctest when Lua is installed) checks that the Lua files agree with each other.
+
+## Device options
+
+The **Device** panel shows only the options that apply to the type:
+
+| | Instrument | Creative FX, Studio FX | Helper | Note Player |
+| --- | --- | --- | --- | --- |
+| Accepts MIDI notes | on | off | off | always receives notes (`accepts_notes` stays false, as the SDK's players do) |
+| Sequencer track | on | off | off | - |
+| Note lane, automation in note clips, performance controllers | with notes | with notes | with notes | - |
+| Patches | yes | yes | yes | yes |
+| On / Off / Bypass switch | - | on | - | - |
+
+They are written to `info.lua`, and to every file that needs them: `/note_states/*` in `rt_input_setup` and note
+handlers in `Device.cpp`; a `jbox.performance_...` property per controller; `builtin_onoffbypass` with its switch on
+the front panels and a working Off and Bypass in `process()`; the patch display, browse buttons and
+`Resources/Public/Default.repatch`. Choosing another type sets that type's defaults.
+
+## Jacks
+
+Adding a CV or audio jack asks for a name, and whether to add an input, an output, or both. Audio jacks can be left
+and right. The jacks share the name with a suffix ("Side Chain Input Left", `SideChainInputLeft`). Left and right are
+a stereo routing pair with one stereo target. Note Players can only have audio inputs. Every jack, the template's
+included, is declared in `motherboard_def.lua`, notified in `realtime_controller.lua`, placed on the back panel, named
+in `texts.lua`, and read into or written from `mAudio` / `mCV` in `Device.cpp`: only `process()` is left to write.
+
+`REInfo::wired` turns all of this on. The app always sets it; without it the generator writes exactly the web form's
+files, which the golden tests compare.
 
 ## Reopening and editing a project
 
@@ -150,12 +178,36 @@ right, one tab per kind of setting, only those that apply to the element:
 Settings are written only when they differ from Reason's defaults, so an element you have not changed gives the
 same files as before.
 
+## Option strips (radio buttons)
+
+An **Option strip** is a row or column of 2 to 8 buttons of which one is selected, made from a sheet whose frames each show
+the whole strip with another option selected (Button Designer's *Option strip*). Drag one from the Media Library (or the
+Finder) onto a panel, or use **Element > Add > Option strip**. RE Create finds the number of options, the direction and
+the frame layout in the artwork, so the file name does not need a frame count. A sheet of only two frames looks like an
+on / off button: put "option" or "radio" in its name, or set its type by hand.
+
+Reason has no strip widget. Its radio buttons are one `jbox.radio_button` per option, each with a 2 frame image (released,
+selected) and an `index`, all bound to one stepped property. So the strip is cut into its buttons, and the project gets:
+
+- one `jbox.number` property with `steps` and a `jbox.ui_selector` of the option names (`motherboard_def.lua`, `texts.lua`)
+- a node and image per option (`Mode_1` with `Mode_1_2frames.png`, `Mode_2`...) in `device_2D.lua`, `gui_2D.cmake` and `GUI2D/`,
+  and a `jbox.radio_button` per option in `hdgui_2D.lua`
+- in `Device.cpp`, a `switch` on the selected option (0 for the first) with a `case` to fill in for each, by name
+
+The strip itself is also kept in `GUI2D/`, for reopening the project; Reason does not use it.
+
+The **Options** tab has the number of options, their names, how the frames are laid out (stacked or side by side, with or
+without a first frame with nothing selected), the direction, and whether the strip is cut between the buttons found in the
+artwork or in equal parts (dashed lines on the panel show the cuts). **Read From Image** finds them again. The default
+option and what it is saved with are in the **Value** tab; a **Value Display** shows the name of the selected option.
+Sheets exported with pressed frames (a second row or column) cannot be used: turn "Include pressed frames" off.
+
 ## Labels and value displays
 
 **Label the back panel jacks** (Device panel, on for new projects) labels the jacks the template puts on the back
 panel: AUDIO IN and AUDIO OUT next to each stereo pair and L / R over the jacks (effects: inputs and outputs;
 instruments: outputs; note players and helpers have no jacks), and names them in Reason ("Main Out Left") instead
-of the web form's "TBD". Turn it off to get exactly the web form's files. Projects made before keep their files.
+of the web form's "TBD".
 
 The template's widgets (the jacks and their labels, the placeholder, the device name tape) can be moved like
 elements: drag them, nudge them with the arrow keys, select them together with elements, align them. Their new
@@ -174,7 +226,8 @@ function in `display.lua` (the SDK loads it from the project root) that draws th
 
 ## Build sheet
 
-The **Build Sheet** tab lists the elements of each panel in one column (name, type, size and position, motherboard
+The **Build Sheet** tab starts with the device setup (notes, track, patches, bypass, and what a release still needs) and
+every jack (direction, channel, what it pairs with, its path and C++ member). Then it lists the elements of each panel in one column (name, type, size and position, motherboard
 path) with a column next to it for your instructions: what each element should do. An **Overview** box above the
 table describes the device as a whole. Double-click an instruction cell to write in it (Return makes a new line),
 double-click an element to show it in the panel editor. Every edit can be undone.
@@ -192,7 +245,8 @@ The **Media Library** panel (right side; View > Media Library, ⌘L) is RE Edit'
 both. **Import Folder…** copies the PNG images of a folder into it (sorted into categories, de-duplicated, frame
 counts read from the file names). Select an image to see its details, change its category or frame count, or
 remove it. Thumbnails show each whole image fitted in its tile (the Size slider changes the tile size). Each image suggests the element it becomes (a 63-frame knob strip becomes a knob, and so on); drag it
-onto a panel, or double-click it.
+onto a panel, or double-click it. **Option strips** in the category menu shows the images found to be option strips (see above),
+whatever their category in the library, which RE Edit shares.
 
 The library code is re-edit's `MediaLibrary.h/.cpp`, unchanged, in `third_party/re-edit` (see `SOURCE.md`).
 
@@ -215,6 +269,8 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | --- | --- |
 | `src/REInfo.*` | form data, auto-fill and validation rules |
 | `src/Element.*` | panel elements (types, default images, names) |
+| `src/OptionStrip.*` | option strips: finding the options in the artwork, cutting it into radio buttons |
+| `src/Jacks.*`, `src/JackDialog.*` | adding jacks: names, pairs, and the questions asked |
 | `src/Generator.*` | token substitution, sockets, routing and panel images |
 | `src/ProjectWriter.*` | zip and folder output |
 | `src/ProjectFile.*` | `RECreate.json`, reopening and safe in-place updates |
@@ -226,6 +282,7 @@ To make a `.dmg`: `scripts/package-macos.sh` (uses Homebrew Qt; pass another Qt 
 | `third_party/re-edit/` | re-edit's media library (unchanged) |
 | `resources/plugin/` | templates from re-quickstart 2.0.5 (see `resources/plugin/SOURCE.md`) |
 | `resources/elements/` | default element images and the `Device` C++ template used when elements need stubs |
+| `resources/wired/` | the `Device` C++ template of the app's projects, and the stock bypass and patch images |
 | `tests/fixtures/` | hashes of the files the live web form produced |
 | `tools/refgen.py` | Python reference port used to check the templates |
 | `tools/make_icon.py` | draws `resources/icon/RECreate.png` and `.icns` (needs Pillow) |

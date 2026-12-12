@@ -3,14 +3,13 @@
 // exported as Markdown or CSV. Not part of the generated project (the zip stays the same).
 #pragma once
 
-#include "REInfo.h"
+#include "Generator.h"
 
 #include <QByteArray>
 #include <QSize>
 
 namespace recreate {
 
-class Generator;
 
 constexpr const char *kBuildSheetFileName = "BuildSheet.md";
 
@@ -25,6 +24,11 @@ QString deviceMember(const Element &e);
 QSize elementFrameSize(const Element &e);
 // One line describing the element: "Knob · front · 180 x 200 at (400, 200) · /custom_properties/Gain"
 QString elementSummary(const Element &e);
+
+// Device setup: notes, sequencer, patches and what is still missing, as (setting, value)
+QList<QPair<QString, QString>> deviceSetup(const REInfo &info);
+// "Audio input, left of a stereo pair with SideChainInputRight, output with the same name: ..."
+QString jackDescription(const Generator::Jack &jack);
 
 // generator (optional): the one for this info, for the image names in the project
 QByteArray buildSheetMarkdown(const REInfo &info, const Generator *generator = nullptr);

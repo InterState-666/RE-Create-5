@@ -94,6 +94,7 @@ private:
   QString indexStamp() const;
   std::optional<re::edit::media::Item> selectedItem() const;
   LibraryImage toImage(const re::edit::media::Item &item) const;
+  bool isStrip(const re::edit::media::Item &item) const;
   QPixmap thumbnail(const re::edit::media::Item &item) const;
   static QPixmap fitted(const QImage &image, int size, qreal dpr);
 

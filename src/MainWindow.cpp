@@ -219,14 +219,84 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     fSize->addItem(QStringLiteral("%1U").arg(u), u);
   form->addRow(QStringLiteral("Device Size"), withDesc(fSize, QStringLiteral("Height of the device in rack units.")));
 
+  // notes, sequencer and patches: only what applies to the type is shown
+  form = newSection(QStringLiteral("MIDI and Sequencer"), false, QStringLiteral("Midi"), &fMidiSection);
+  auto option = [this, &form](const QString &text, const char *name, const QString &desc, bool DeviceOptions::*field) {
+    auto box = new QCheckBox(text);
+    box->setObjectName(QString::fromLatin1(name));
+    auto row = withDesc(box, desc);
+    form->addRow(row);
+    connect(box, &QCheckBox::toggled, this, [this, field](bool on) {
+      if(fShowingOptions)
+        return;
+      fOptions.*field = on;
+      if(field == &DeviceOptions::acceptsNotes)
+      {
+        // a device that plays notes wants a track and a note lane for them (the SDK's advice)
+        fOptions.autoCreateTrack = fOptions.autoCreateNoteLane = fOptions.performanceAutomation = on;
+        fOptions.controllers = on ? defaultOptions(DeviceType::instrument).controllers : QStringList();
+      }
+      showOptions();
+      refresh();
+    });
+    fOptionBoxes.insert(box, field);
+    fOptionRows.insert(box, row);
+    return box;
+  };
+  fPlayerNotes = descLabel(QStringLiteral("A Note Player always receives the notes sent to it and passes notes on, so there is nothing to "
+                                          "choose: /note_states and the note handler are written for you. Reason makes no track for it."));
+  form->addRow(fPlayerNotes);
+  fAcceptsNotes = option(QStringLiteral("Accepts MIDI notes"), "acceptsNotes",
+                         QStringLiteral("The device can be played: notes reach onNoteOn and onNoteOff in Device.cpp."), &DeviceOptions::acceptsNotes);
+  fAutoTrack = option(QStringLiteral("Create a sequencer track with the device"), "autoCreateTrack",
+                      QStringLiteral("Off: the user makes the track from the device's menu."), &DeviceOptions::autoCreateTrack);
+  fAutoLane = option(QStringLiteral("Create a note lane in the track"), "autoCreateNoteLane",
+                     QStringLiteral("Ready to record notes."), &DeviceOptions::autoCreateNoteLane);
+  fPerformance = option(QStringLiteral("Automation can go into note clips"), "performanceAutomation",
+                        QStringLiteral("Recommended for every device that plays notes."), &DeviceOptions::performanceAutomation);
+  {
+    auto grid = new QGridLayout;
+    int n = 0;
+    for(const auto &c: performanceControllers())
+    {
+      auto box = new QCheckBox(c.label);
+      box->setObjectName(QStringLiteral("controller_") + c.key);
+      connect(box, &QCheckBox::toggled, this, [this, key = c.key](bool on) {
+        if(fShowingOptions)
+          return;
+        fOptions.controllers.removeAll(key);
+        if(on)
+          fOptions.controllers << key;
+        refresh();
+      });
+      fControllers.insert(c.key, box);
+      grid->addWidget(box, n / 2, n % 2);
+      n++;
+    }
+    auto title = new QVBoxLayout;
+    title->addWidget(new QLabel(QStringLiteral("Performance controllers")));
+    title->addLayout(grid);
+    fControllerRow = withDesc(title, QStringLiteral("Each gets a property that follows the keyboard, and its value in Device.cpp."));
+    form->addRow(fControllerRow);
+  }
+
+  form = newSection(QStringLiteral("Patches and Bypass"), false, QStringLiteral("Patches"));
+  fPatches = option(QStringLiteral("Loads and saves patches"), "supportsPatches",
+                    QStringLiteral("Adds the patch display and browse buttons Reason requires to the front panel, and a default patch with the "
+                                   "default of every control."), &DeviceOptions::supportsPatches);
+  fBypass = option(QStringLiteral("On / Off / Bypass switch"), "bypassSwitch",
+                   QStringLiteral("Every effect must have one in the top left corner. It works in the generated code: Off is silent, Bypass "
+                                  "passes the audio through."), &DeviceOptions::bypassSwitch);
+  fOptions = defaultOptions(DeviceType::studio_fx);
+
   // an on/off section, like Button Designer's
   form = newSection(QStringLiteral("Label the Back Panel Jacks"), true, QStringLiteral("LabelJacks"), &fJackSection);
   fLabelJacks = fJackSection->toggle();
   fLabelJacks->setObjectName(QStringLiteral("labelJacks"));
   fJackSection->setOn(QSettings().value(QStringLiteral("labelJacks"), true).toBool());
   form->addRow(descLabel(QStringLiteral("Puts AUDIO IN / AUDIO OUT and L / R labels next to the jacks the template "
-                                        "adds, and gives them names in Reason (Main Out Left…) instead of TBD. "
-                                        "Off: the same files as the Rack Extension web form.")));
+                                        "adds, and gives them names in Reason (Main Out Left…). "
+                                        "Off: no labels, and their names are TBD.")));
   connect(fJackSection, &Section::switched, this, [this](bool on) {
     QSettings().setValue(QStringLiteral("labelJacks"), on);
     refresh();
@@ -358,17 +428,30 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
   auto elementMenu = menuBar()->addMenu(QStringLiteral("Element"));
   auto addMenu = elementMenu->addMenu(QStringLiteral("Add"));
   for(auto t: allElementTypes())
-    addMenu->addAction(displayName(t), fEditor, [this, t] {
+  {
+    // jacks: one action each for CV and audio, which asks for inputs, outputs or both
+    if(t == ElementType::cv_output || t == ElementType::audio_output)
+      continue;
+    const QString text = t == ElementType::cv_input ? QStringLiteral("CV Jacks…")
+                         : t == ElementType::audio_input ? QStringLiteral("Audio Jacks…") : displayName(t);
+    addMenu->addAction(text, fEditor, [this, t] {
       fPreviewTabs->setCurrentWidget(fEditor);
       fEditor->addElementInView(t);
     });
+  }
 
   connect(fLongName, &QLineEdit::textEdited, this, &MainWindow::onLongNameEdited);
   connect(fManufacturer, &QLineEdit::textEdited, this, &MainWindow::onManufacturerEdited);
   connect(fShortName, &QLineEdit::textEdited, this, &MainWindow::updateProductId);
   for(auto e: {fLongName, fManufacturer, fMediumName, fShortName, fProductId})
     connect(e, &QLineEdit::textChanged, this, &MainWindow::refresh);
-  connect(fType, &QComboBox::currentIndexChanged, this, &MainWindow::refresh);
+  connect(fType, &QComboBox::currentIndexChanged, this, [this] {
+    // another type of device: its own defaults
+    DeviceType t;
+    if(deviceTypeFromString(fType->currentData().toString(), t))
+      setOptions(defaultOptions(t));
+    refresh();
+  });
   connect(fSize, &QComboBox::currentIndexChanged, this, &MainWindow::refresh);
   // queued: the editor rebuilds its scene, which must not happen inside its own mouse handler
   connect(fEditor, &PanelEditor::elementsChanged, this, &MainWindow::onElementsChanged, Qt::QueuedConnection);
@@ -410,7 +493,35 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     fRecon->clear();
 
   loadSettings();
+  showOptions();
   refresh();
+}
+
+void MainWindow::setOptions(const DeviceOptions &options)
+{
+  fOptions = options;
+  showOptions();
+}
+
+void MainWindow::showOptions()
+{
+  DeviceType t = DeviceType::studio_fx;
+  deviceTypeFromString(fType->currentData().toString(), t);
+  fShowingOptions = true;
+  for(auto it = fOptionBoxes.begin(); it != fOptionBoxes.end(); ++it)
+    it.key()->setChecked(fOptions.*it.value());
+  for(auto it = fControllers.begin(); it != fControllers.end(); ++it)
+    it.value()->setChecked(fOptions.controllers.contains(it.key()));
+  fShowingOptions = false;
+
+  const bool notes = canChooseNotes(t) && fOptions.acceptsNotes;
+  fPlayerNotes->setVisible(!canChooseNotes(t));
+  fOptionRows[fAcceptsNotes]->setVisible(canChooseNotes(t));
+  fOptionRows[fAutoTrack]->setVisible(canCreateTrack(t));
+  fOptionRows[fAutoLane]->setVisible(notes && fOptions.autoCreateTrack);
+  fOptionRows[fPerformance]->setVisible(notes);
+  fControllerRow->setVisible(notes);
+  fOptionRows[fBypass]->setVisible(isEffect(t));
 }
 
 MainWindow::~MainWindow() = default;
@@ -475,6 +586,8 @@ REInfo MainWindow::currentInfo() const
   info.elements = fElements;
   info.overview = fOverview;
   info.labelJacks = fLabelJacks->isChecked();
+  info.wired = true;
+  info.options = fOptions;
   info.templatePositions = fTemplatePositions;
   return info;
 }
@@ -670,7 +783,6 @@ void MainWindow::saveFolder()
   // the build sheet next to RECreate.json (not one of the generated files)
   {
     const REInfo info = currentInfo();
-    if(!info.elements.isEmpty() || !info.overview.trimmed().isEmpty())
     {
       QFile sheet(QDir(root).filePath(QString::fromLatin1(kBuildSheetFileName)));
       if(!sheet.open(QIODevice::WriteOnly | QIODevice::Truncate) || sheet.write(buildSheetMarkdown(info, fGenerator.get())) < 0)
@@ -742,6 +854,7 @@ void MainWindow::newProject()
     e->clear();
   loadSettings();
   fType->setCurrentIndex(fType->findData(toString(DeviceType::studio_fx)));
+  setOptions(defaultOptions(DeviceType::studio_fx));
   fSize->setCurrentIndex(0);
   updateTitle();
   refresh();
@@ -774,6 +887,7 @@ bool MainWindow::openProjectFolder(const QString &folder)
   fProductId->setText(p->info.productId);
   fProductIdEdited = true;  // an existing project keeps its identifier (Generate makes a new one)
   fType->setCurrentIndex(fType->findData(toString(p->info.type)));
+  setOptions(p->info.options);
   fSize->setCurrentIndex(fSize->findData(p->info.sizeInU));
   fVersion = p->info.version;
   fElements = p->info.elements;

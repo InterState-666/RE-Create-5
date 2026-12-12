@@ -1,5 +1,7 @@
 #include "BuildSheet.h"
 #include "Generator.h"
+#include "Jacks.h"
+#include "OptionStrip.h"
 #include "ProjectFile.h"
 #include "ProjectWriter.h"
 #include "REInfo.h"
@@ -9,6 +11,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -252,6 +255,171 @@ private slots:
     // wrong size
     info.sizeInU = 2;
     QCOMPARE(Generator(info).elementErrors().size(), 1);
+  }
+
+  // frames of a strip of buttons (gray, the selected one blue), as Button Designer exports them
+  static QImage strip(int options, bool vertical, bool sideBySide, bool noneFrame, int pad = 16)
+  {
+    const int bw = 56, bh = 44, gap = 8;
+    const QSize fs(vertical ? bw + 2 * pad : options * (bw + gap) - gap + 2 * pad, vertical ? options * (bh + gap) - gap + 2 * pad : bh + 2 * pad);
+    const int frames = options + (noneFrame ? 1 : 0);
+    QImage img(sideBySide ? fs.width() * frames : fs.width(), sideBySide ? fs.height() : fs.height() * frames, QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    for(int f = 0; f < frames; f++)
+      for(int i = 0; i < options; i++)
+        p.fillRect((sideBySide ? f * fs.width() : 0) + pad + (vertical ? 0 : i * (bw + gap)),
+                   (sideBySide ? 0 : f * fs.height()) + pad + (vertical ? i * (bh + gap) : 0), bw, bh,
+                   i == f - (noneFrame ? 1 : 0) ? QColor(0x3b, 0x82, 0xf6) : QColor(0x37, 0x41, 0x51));
+    return img;
+  }
+
+  void optionStripDetected()
+  {
+    QTemporaryDir dir;
+    for(int n = 2; n <= kMaxStripOptions; n++)
+      for(const bool vertical: {false, true})
+        for(const bool side: {false, true})
+          for(const bool none: {false, true})
+          {
+            const QString what = QStringLiteral("%1 options, vertical %2, side by side %3, none %4").arg(n).arg(vertical).arg(side).arg(none);
+            const QString path = dir.filePath(QStringLiteral("s%1%2%3%4.png").arg(n).arg(vertical).arg(side).arg(none));
+            QVERIFY(strip(n, vertical, side, none).save(path));
+            // two frames of two buttons in a 2 x 2 grid read the same both ways: stacked rows are assumed
+            if(n == 2 && side && vertical && !none)
+              continue;
+            const auto g = detectStrip(path);
+            QVERIFY2(g, qPrintable(what));
+            QVERIFY2(g->options == n && g->noneFrame == none && g->vertical == vertical && g->sideBySide == side,
+                     qPrintable(what + QStringLiteral(": got %1 %2 %3 %4").arg(g->options).arg(g->vertical).arg(g->sideBySide).arg(g->noneFrame)));
+          }
+    // names like "x@3x.png" do not change the pixels
+    const QString hidpi = dir.filePath(QStringLiteral("strip@3x.png"));
+    QVERIFY(strip(4, true, false, false).save(hidpi));
+    Element e{ElementType::option_strip, QStringLiteral("Mode"), Panel::front, 0, 0, hidpi};
+    setupStrip(e);
+    QCOMPARE(stripArt(e).size, QSize(90, 235));
+    QCOMPARE(stripArt(e).parts.value(1), QRect(0, 65, 90, 50));
+    // the stock images of the other controls are not strips
+    for(auto t: {ElementType::knob, ElementType::toggle_button, ElementType::slider, ElementType::cv_input, ElementType::decal})
+      QVERIFY2(!looksLikeStrip(defaultImage(t), numFramesFromFileName(defaultImage(t))), qPrintable(toString(t)));
+    QVERIFY(looksLikeStrip(defaultImage(ElementType::option_strip), 4));
+  }
+
+  void optionStripGenerated()
+  {
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("test strip.png"));
+    QVERIFY(strip(4, true, false, false).save(path));  // 88 x 232, like Button Designer's
+    REInfo info = elementsInfo();
+    Element e{ElementType::option_strip, QStringLiteral("Mode"), Panel::front, 100, 100, path};
+    setupStrip(e);
+    QCOMPARE(e.steps, 4);
+    e.stepNames = {QStringLiteral("Low Pass"), QString(), QStringLiteral("50 %2 wet")};
+    e.defaultValue = 2;
+    e.tooltipPosition = QStringLiteral("right");
+    info.elements = {e};
+    Generator gen(info);
+    const auto files = gen.generateFiles();
+    QVERIFY2(gen.errors().isEmpty(), qPrintable(gen.errors().join(u'\n')));
+    auto text = [&](const QString &p) {
+      for(const auto &f: files)
+        if(f.path == p)
+          return QString::fromUtf8(f.content);
+      return QString();
+    };
+    auto image = [&](const QString &p) {
+      for(const auto &f: files)
+        if(f.path == p)
+          return QImage::fromData(f.content, "PNG");
+      return QImage();
+    };
+    const QString mb = text(QStringLiteral("motherboard_def.lua"));
+    QVERIFY2(mb.contains(QStringLiteral("documentOwnerProperties[\"Mode\"] = jbox.number {\n  default = 2,\n  steps = 4,")), qPrintable(mb));
+    QCOMPARE(mb.count(QStringLiteral("jbox.ui_text(\"Mode option ")), 4);
+    const QString hd = text(QStringLiteral("GUI2D/hdgui_2D.lua"));
+    QCOMPARE(hd.count(QStringLiteral("jbox.radio_button {")), 4);
+    QCOMPARE(hd.count(QStringLiteral("value = \"/custom_properties/Mode\"")), 4);
+    for(int i = 0; i < 4; i++)
+      QVERIFY(hd.contains(QStringLiteral("node = \"Mode_%1\",\n  },\n  value = \"/custom_properties/Mode\",\n  index = %2,\n  tooltip_position = \"right\"").arg(i + 1).arg(i)));
+    QVERIFY(hd.contains(QStringLiteral("radio_button 3 of 4 (50 %2 wet)")));
+    const QString texts = text(QStringLiteral("Resources/English/texts.lua"));
+    QVERIFY(texts.contains(QStringLiteral("[\"Mode option 1\"] = \"Low Pass\"")));
+    QVERIFY(texts.contains(QStringLiteral("[\"Mode option 2\"] = \"2\"")));
+    QVERIFY(text(QStringLiteral("src/cpp/Device.cpp")).contains(QStringLiteral("case 2: // 50 %2 wet")));
+    QVERIFY(text(QStringLiteral("realtime_controller.lua")).contains(QStringLiteral("\"/custom_properties/Mode\"")));
+    QVERIFY(!text(QStringLiteral("GUI2D/gui_2D.cmake")).contains(QStringLiteral("test strip")));
+    QVERIFY(!image(QStringLiteral("GUI2D/test strip.png")).isNull());
+
+    // 232 high is padded to 235: the parts cover it, in multiples of 5, each with its own button unselected then selected
+    const StripArt art = stripArt(e);
+    QCOMPARE(art.size, QSize(90, 235));
+    QVERIFY(art.fromArtwork);
+    const QString d2d = text(QStringLiteral("GUI2D/device_2D.lua"));
+    int y = 0;
+    for(int i = 0; i < 4; i++)
+    {
+      const QImage part = image(QStringLiteral("GUI2D/Mode_%1_2frames.png").arg(i + 1));
+      QCOMPARE(part.width(), 90);
+      QCOMPARE(part.height() % 10, 0);
+      QVERIFY2(d2d.contains(QStringLiteral("front[\"Mode_%1\"] = { offset = { 100, %2 }, { path = \"Mode_%1_2frames\", frames = 2 } }").arg(i + 1).arg(100 + y)), qPrintable(d2d));
+      const int h = part.height() / 2;
+      const int at = 17 + i * 52 + 22 - y;  // the middle of button i
+      QCOMPARE(part.pixelColor(45, at), QColor(0x37, 0x41, 0x51));
+      QCOMPARE(part.pixelColor(45, h + at), QColor(0x3b, 0x82, 0xf6));
+      for(int py = 0; py < h; py++)
+        QVERIFY(part.pixelColor(45, py) != QColor(0x3b, 0x82, 0xf6));
+      y += h;
+    }
+    QCOMPARE(y, 235);
+
+    // reopened from its folder, without the original image
+    QCOMPARE(writeFolder(dir.path(), gen.rootName(), files), QString());
+    const QString root = dir.filePath(gen.rootName());
+    QFile pf(QDir(root).filePath(QString::fromLatin1(kProjectFileName)));
+    QVERIFY(pf.open(QIODevice::WriteOnly));
+    pf.write(projectFileContent(info, gen, files));
+    pf.close();
+    QVERIFY(QFile::remove(path));
+    const auto opened = openProject(root, nullptr);
+    QVERIFY(opened && opened->info.elements.size() == 1);
+    Element back = opened->info.elements.first();
+    Generator again(opened->info);
+    QCOMPARE(again.generateFiles().size(), files.size());
+    back.image = path;
+    QVERIFY(back == e);
+    const QByteArray dump = qgetenv("RECREATE_DUMP_DIR");
+    if(!dump.isEmpty())
+      QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
+  }
+
+  void optionStripProblems()
+  {
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("Modes_4frames.png"));
+    QVERIFY(strip(4, false, false, false).save(path));
+    REInfo info = elementsInfo();
+    Element e{ElementType::option_strip, QStringLiteral("Mode"), Panel::front, 100, 100, path};
+    setupStrip(e);
+    auto errors = [&](const QList<Element> &elements) {
+      info.elements = elements;
+      return Generator(info).elementErrors().join(u' ');
+    };
+    QCOMPARE(errors({e}), QString());
+    Element bad = e;
+    bad.steps = 5;
+    QVERIFY(errors({bad}).contains(QStringLiteral("5 options need 5 frames, but the image has 4")));
+    bad.steps = 9;
+    QVERIFY(errors({bad}).contains(QStringLiteral("2 to 8 options")));
+    bad = e;
+    bad.defaultValue = 4;
+    QVERIFY(errors({bad}).contains(QStringLiteral("the default option must be 0 to 3")));
+    bad = e;
+    bad.x = 3700;
+    QVERIFY(errors({bad}).contains(QStringLiteral("does not fit")));
+    const Element knob{ElementType::knob, QStringLiteral("Mode_2"), Panel::front, 1000, 100, QString()};
+    QVERIFY(errors({knob, e}).contains(QStringLiteral("Mode_2, which it needs for option 2, is already used")));
+    QVERIFY(errors({e, knob}).contains(QStringLiteral("this name is already used")));
   }
 
   void elementsValidation()
@@ -537,6 +705,211 @@ private slots:
     const QByteArray dump = qgetenv("RECREATE_DUMP_DIR");
     if(!dump.isEmpty() && DeviceType(type) == DeviceType::studio_fx)
       QCOMPARE(writeFolder(QString::fromLocal8Bit(dump), gen.rootName(), files), QString());
+  }
+
+  static QMap<QString, QString> textFiles(const REInfo &info, QStringList *errors = nullptr)
+  {
+    QMap<QString, QString> m;
+    Generator gen(info);
+    for(const auto &f: gen.generateFiles())
+      m.insert(f.path, QString::fromUtf8(f.content));
+    if(errors)
+      *errors = gen.errors();
+    return m;
+  }
+
+  // The device options in info.lua, realtime_controller.lua and the C++, for each type
+  void deviceOptions_data()
+  {
+    QTest::addColumn<int>("type");
+    QTest::addColumn<bool>("notes");
+    for(auto t: allDeviceTypes())
+      for(bool notes: {true, false})
+        QTest::addRow("%s %s", qPrintable(toString(t)), notes ? "notes" : "no notes") << int(t) << notes;
+  }
+  void deviceOptions()
+  {
+    QFETCH(int, type);
+    QFETCH(bool, notes);
+    const auto t = DeviceType(type);
+    const bool player = t == DeviceType::note_player;
+    REInfo info = testInfo(t, 2);
+    info.wired = true;
+    info.options = defaultOptions(t);
+    QCOMPARE(info.options.acceptsNotes, t == DeviceType::instrument);
+    info.options.acceptsNotes = notes;
+    info.options.autoCreateTrack = info.options.autoCreateNoteLane = info.options.performanceAutomation = true;
+    info.options.controllers = {QStringLiteral("mod_wheel")};
+    info.options.supportsPatches = true;
+    info.options.bypassSwitch = true;  // only effects get it
+    info.elements << Element{ElementType::knob, QStringLiteral("Gain"), Panel::front, 400, 300, QString()}
+                  << Element{ElementType::momentary_button, QStringLiteral("Tap"), Panel::front, 800, 300, QString()};
+    QStringList errors;
+    const auto files = textFiles(info, &errors);
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join(u'\n')));
+
+    const bool accepts = notes && !player;
+    const QString lua = files.value(QStringLiteral("info.lua"));
+    auto flag = [&](const char *key, bool on) {
+      const QString line = QStringLiteral("\n%1 = %2\n").arg(QLatin1String(key), on ? QStringLiteral("true") : QStringLiteral("false"));
+      return lua.contains(line);
+    };
+    QVERIFY(flag("accepts_notes", accepts));
+    QVERIFY(flag("auto_create_track", !player));
+    QVERIFY(flag("auto_create_note_lane", accepts));
+    QVERIFY(flag("supports_performance_automation", accepts));
+    QVERIFY(flag("supports_patches", true));
+    QVERIFY(lua.contains(QStringLiteral("\ndefault_patch = \"/Public/Default.repatch\"\n")));
+
+    const QString rtc = files.value(QStringLiteral("realtime_controller.lua")), cpp = files.value(QStringLiteral("src/cpp/Device.cpp")),
+                  mb = files.value(QStringLiteral("motherboard_def.lua")), hd = files.value(QStringLiteral("GUI2D/hdgui_2D.lua"));
+    QCOMPARE(rtc.contains(QStringLiteral("\"/note_states/*\"")), accepts || player);
+    QCOMPARE(rtc.contains(QStringLiteral("player_bypassed")), player);
+    QCOMPARE(rtc.contains(QStringLiteral("builtin_onoffbypass")), isEffect(t));
+    QCOMPARE(hd.count(QStringLiteral("builtin_onoffbypass")), isEffect(t) ? 2 : 0);  // front and folded front
+    QCOMPARE(cpp.contains(QStringLiteral("Device::onNoteOn")), accepts);
+    QCOMPARE(cpp.contains(QStringLiteral("JBox_OutputNoteEvent")), player);
+    QCOMPARE(mb.contains(QStringLiteral("documentOwnerProperties[\"ModWheel\"] = jbox.performance_modwheel")), accepts);
+    QCOMPARE(rtc.contains(QStringLiteral("/custom_properties/ModWheel")), accepts);
+    QVERIFY(hd.contains(QStringLiteral("jbox.patch_name {")) && hd.contains(QStringLiteral("jbox.patch_browse_group {")));
+    const QString patch = files.value(QStringLiteral("Resources/Public/Default.repatch"));
+    QVERIFY(patch.contains(QStringLiteral("deviceProductID=\"com.acmeaudio.TestDev\"")));
+    QVERIFY(patch.contains(QStringLiteral("<Value property=\"Gain\"  type=\"number\" >\n                0.5\n")));
+    QVERIFY(!patch.contains(QStringLiteral("Tap")));  // not saved
+
+    // every [-token-] was filled in
+    for(auto it = files.begin(); it != files.end(); ++it)
+      if(it.key().endsWith(QStringLiteral(".lua")) || it.key().startsWith(QStringLiteral("src/")))
+        QVERIFY2(!it.value().contains(QStringLiteral("[-")), qPrintable(it.key()));
+
+    // kept in RECreate.json
+    QTemporaryDir dir;
+    Generator gen(info);
+    const auto generated = gen.generateFiles();
+    const QString root = dir.filePath(gen.rootName());
+    QCOMPARE(updateFolder(root, generated, {}, projectFileContent(info, gen, generated)).error, QString());
+    const auto opened = openProject(root, nullptr);
+    QVERIFY(opened && opened->info.wired);
+    QVERIFY(opened->info.options == effectiveOptions(info));
+
+    const QString md = QString::fromUtf8(buildSheetMarkdown(info, &gen));
+    QVERIFY(md.contains(QStringLiteral("## Device setup")));
+    QCOMPARE(md.contains(QStringLiteral("| MIDI notes | Accepted |")), accepts);
+  }
+
+  void jackNames()
+  {
+    auto names = [](const JackRequest &r, const QList<Element> &existing = {}) {
+      QStringList l;
+      for(const auto &j: jackElements(r, existing, {QStringLiteral("MainInLeft")}))
+        l << j.name + u'|' + j.uiName;
+      return l.join(u',');
+    };
+    JackRequest r;
+    QCOMPARE(names(r), QStringLiteral("CV1Input|CV 1 Input"));
+    r.output = true;
+    r.name = QStringLiteral("gate in");  // no capital: part of the name
+    QCOMPARE(names(r), QStringLiteral("GateInInput|gate in Input,GateInOutput|gate in Output"));
+    r.name = QStringLiteral("Gate In");
+    QCOMPARE(names(r), QStringLiteral("GateInput|Gate Input,GateOutput|Gate Output"));
+    const auto gate = jackElements(r, {});
+    QCOMPARE(directionPartner(gate, 0), 1);
+    QCOMPARE(directionPartner(gate, 1), 0);
+    QCOMPARE(stereoPartner(gate, 0), -1);
+    // the name again: the next number, for both
+    QCOMPARE(names(r, {gate[1]}), QStringLiteral("Gate2Input|Gate 2 Input,Gate2Output|Gate 2 Output"));
+
+    r.audio = r.stereo = true;
+    r.name = QStringLiteral("Side Chain");
+    QCOMPARE(names(r), QStringLiteral("SideChainInputLeft|Side Chain Input Left,SideChainInputRight|Side Chain Input Right,"
+                                      "SideChainOutputLeft|Side Chain Output Left,SideChainOutputRight|Side Chain Output Right"));
+    auto all = jackElements(r, gate);
+    QCOMPARE(stereoPartner(all, 0), 1);
+    QCOMPARE(directionPartner(all, 1), 3);
+    all << all[0];  // a copy: no longer a clear pair
+    QCOMPARE(stereoPartner(all, 1), -1);
+
+    QVERIFY(jackNameProblem(QString()).isEmpty());
+    QVERIFY(jackNameProblem(QStringLiteral("Filter Cutoff")).isEmpty());
+    QVERIFY(!jackNameProblem(QStringLiteral("2nd")).isEmpty());
+    QVERIFY(!jackNameProblem(QStringLiteral("!!")).isEmpty());
+    QVERIFY(!jackNameProblem(QStringLiteral("a\"b")).isEmpty());
+  }
+
+  // Every jack is declared, named, placed, notified, routed and reachable from C++, and is on the build sheet
+  void jacksWired()
+  {
+    REInfo info = testInfo(DeviceType::studio_fx, 2);
+    info.wired = true;
+    info.labelJacks = true;
+    info.options = defaultOptions(info.type);
+    JackRequest audio, cv;
+    audio.audio = audio.stereo = audio.output = cv.output = true;
+    audio.name = QStringLiteral("Side Chain");
+    cv.name = QStringLiteral("Gate");
+    for(const auto &r: {audio, cv})
+      for(auto j: jackElements(r, info.elements))
+      {
+        j.x = 100 + 150 * int(info.elements.size());
+        j.y = 450;
+        info.elements << j;
+      }
+    QStringList errors;
+    const auto files = textFiles(info, &errors);
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join(u'\n')));
+    const QString mb = files.value(QStringLiteral("motherboard_def.lua")), rtc = files.value(QStringLiteral("realtime_controller.lua")),
+                  hd = files.value(QStringLiteral("GUI2D/hdgui_2D.lua")), d2d = files.value(QStringLiteral("GUI2D/device_2D.lua")),
+                  tx = files.value(QStringLiteral("Resources/English/texts.lua")), h = files.value(QStringLiteral("src/cpp/Device.h")),
+                  cpp = files.value(QStringLiteral("src/cpp/Device.cpp"));
+    Generator gen(info);
+    const auto jacks = gen.jacks();
+    QCOMPARE(jacks.size(), 4 + 4 + 2);
+    const QString md = QString::fromUtf8(buildSheetMarkdown(info, &gen)), csv = QString::fromUtf8(buildSheetCsv(info));
+    for(const auto &j: jacks)
+    {
+      const QString type = toString(j.type);
+      const QByteArray n = j.name.toUtf8();
+      QVERIFY2(mb.contains(QStringLiteral("%1s[\"%2\"] = jbox.%1 {").arg(type, j.name)), n);
+      QVERIFY2(tx.contains(QStringLiteral("[\"%1 ui_name\"] = \"%2\"").arg(j.name, j.uiName)), n);
+      QVERIFY2(d2d.contains(QStringLiteral("back[\"%1\"] = {").arg(j.name)), n);
+      QVERIFY2(hd.contains(QStringLiteral("socket = \"%1\"").arg(j.path())), n);
+      QVERIFY2(rtc.contains(QStringLiteral("\"%1/connected\"").arg(j.path())), n);
+      QCOMPARE(rtc.contains(QStringLiteral("\"%1/value\"").arg(j.path())), j.type == ElementType::cv_input);
+      QVERIFY2(h.contains(QStringLiteral("TJBox_ObjectRef f%1{};").arg(j.name)), n);
+      QVERIFY2(cpp.contains(QStringLiteral("JBox_GetMotherboardObjectRef(\"%1\")").arg(j.path())), n);
+      QVERIFY2(cpp.contains((isInputJack(j.type) ? (isAudioJack(j.type) ? QStringLiteral("readAudio(f%1,") : QStringLiteral("readCV(f%1)"))
+                                                 : (isAudioJack(j.type) ? QStringLiteral("writeAudio(f%1,") : QStringLiteral("writeCV(f%1,"))).arg(j.name)), n);
+      QVERIFY2(md.contains(QStringLiteral("`%1`").arg(j.path())), n);
+      QVERIFY2(csv.contains(j.path()), n);
+      QVERIFY(!j.pairedWith.isEmpty());
+      QCOMPARE(!j.stereoWith.isEmpty(), isAudioJack(j.type));
+    }
+    // stereo: a pair and one target each, no mono targets
+    QCOMPARE(mb.count(QStringLiteral("add_stereo_audio_routing_pair")), 4);
+    QCOMPARE(mb.count(QStringLiteral("add_stereo_audio_routing_target")), 4);
+    QVERIFY(!mb.contains(QStringLiteral("add_mono_audio_routing_target")));
+
+    // one channel deleted: the other is a mono jack
+    info.elements.removeAt(1);
+    const QString mono = textFiles(info).value(QStringLiteral("motherboard_def.lua"));
+    QCOMPARE(mono.count(QStringLiteral("add_stereo_audio_routing_pair")), 3);
+    QCOMPARE(mono.count(QStringLiteral("add_mono_audio_routing_target")), 1);
+
+    // the links are kept
+    QTemporaryDir dir;
+    Generator again(info);
+    const auto out = again.generateFiles();
+    const QString root = dir.filePath(again.rootName());
+    QCOMPARE(updateFolder(root, out, {}, projectFileContent(info, again, out)).error, QString());
+    const auto opened = openProject(root, nullptr);
+    QCOMPARE(opened->info.elements.last().jackGroup, QStringLiteral("Gate"));
+    QCOMPARE(opened->info.elements.first().channel, QStringLiteral("left"));
+
+    // a player has no audio outputs
+    REInfo player = testInfo(DeviceType::note_player, 2);
+    player.wired = true;
+    player.elements << Element{ElementType::audio_output, QStringLiteral("Out"), Panel::back, 600, 300, QString()};
+    QVERIFY(Generator(player).elementErrors().join(u' ').contains(QStringLiteral("cannot have audio outputs")));
   }
 
   // The template's widgets can be moved: their new place is in device_2D.lua and RECreate.json
